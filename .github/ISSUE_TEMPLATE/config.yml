@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Interactive Playground & Docs
+    url: https://glascii.dev
+    about: Test presets, inspect SVG filter XML, and copy React/DOM snippets.
+  - name: Security Vulnerability
+    url: https://github.com/myalydev/glascii/security/advisories/new
+    about: Privately report a security vulnerability instead of opening a public issue.
