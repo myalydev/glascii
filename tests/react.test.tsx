@@ -39,4 +39,17 @@ describe('Glass JSX ergonomics', () => {
     expect(html).toContain('border-radius:24px 24px 0px 0px')
     expect(html).toContain('<span>Sheet</span></div>')
   })
+
+  test('forwards native disabled on buttons while keeping lensDisabled off the DOM', () => {
+    const html = renderToStaticMarkup(
+      <Glass as="button" type="button" disabled lensDisabled preset="clear" radius={999}>
+        Locked
+      </Glass>,
+    )
+
+    expect(html).toContain('<button ')
+    expect(html).toContain('disabled=""')
+    expect(html).not.toContain('lensDisabled')
+    expect(html).toContain('>Locked</button>')
+  })
 })

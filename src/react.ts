@@ -26,8 +26,8 @@ export type GlassElementTag = keyof HTMLElementTagNameMap
 export interface GlassOwnProps extends Omit<MountGlassLensOptions, 'id'> {
   /** Custom SVG `<filter>` ID prefix (keeps the standard HTML `id` prop on the host element). */
   readonly filterId?: string
-  /** Disable optical lens mounting while preserving layout and children. */
-  readonly disabled?: boolean
+  /** Disable optical lens mounting while keeping native HTML `disabled` available on form controls like `<button>`. */
+  readonly lensDisabled?: boolean
 }
 
 export type GlassProps<T extends GlassElementTag = 'div'> = GlassOwnProps & {
@@ -88,7 +88,7 @@ const GlassInner = forwardRef<HTMLElement, GlassProps<GlassElementTag>>(function
     mapUrls,
     filterId,
     baker,
-    disabled,
+    lensDisabled,
     style,
     children,
     ...rest
@@ -163,7 +163,7 @@ const GlassInner = forwardRef<HTMLElement, GlassProps<GlassElementTag>>(function
   latestOptionsRef.current = lensOptions
 
   useEffect(() => {
-    if (!hostElement || disabled) return
+    if (!hostElement || lensDisabled) return
     const initial: MountGlassLensOptions = {
       ...latestOptionsRef.current,
       ...(sliceMaps !== undefined ? { sliceMaps } : {}),
@@ -182,7 +182,7 @@ const GlassInner = forwardRef<HTMLElement, GlassProps<GlassElementTag>>(function
         mountedOptionsRef.current = null
       }
     }
-  }, [hostElement, disabled, sliceMaps, renderer, mapUrls, baker, filterId])
+  }, [hostElement, lensDisabled, sliceMaps, renderer, mapUrls, baker, filterId])
 
   useEffect(() => {
     if (!handleRef.current || mountedOptionsRef.current === lensOptions) return

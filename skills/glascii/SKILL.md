@@ -1,107 +1,166 @@
 ---
 name: glascii
-description: Build and refine refractive Liquid Glass UI surfaces (navigation bars, buttons, sliders, switches, tabs, cards, and media overlays) with glascii in React or vanilla DOM. Use when adding Liquid Glass refraction, chromatic dispersion, optical presets, or cross-browser SVG/CSS glass lenses.
+description: Build and refine refractive Apple-style Liquid Glass UI (navbars, tab bars, pill buttons, sliders, switches, cards, sheets, media overlays) with glascii in React, Next.js, or framework-agnostic DOM. Use when adding Liquid Glass refraction, chromatic dispersion, optical presets, or Safari/iOS/Firefox-safe glass surfaces without WebGL.
 ---
 
 # glascii
 
-`glascii` compiles refractive Apple-style Liquid Glass into pure SVG `<filter>` pipelines and CSS — zero WebGL contexts, zero runtime dependencies, Display-P3-immune grey+alpha displacement packing, 5-tap spectral chromatic dispersion in Chromium, and zero-child-DOM specular bevels (or inline-SVG backdrop refraction) in Safari and Firefox.
+`glascii` compiles refractive Apple-style Liquid Glass into SVG `<filter>` pipelines and CSS `backdrop-filter`: 0 WebGL contexts, 0 runtime dependencies, ~23 KB gzip for the full engine (`glascii/params` ~0.66 KB). Displacement is packed as grey (X) plus alpha (Y), so Display-P3 screens show 0.0 px drift. Complete API reference: https://glascii.dev/llms-full.txt
 
-## Installation
+## Install and import
 
 ```bash
 npm i glascii
 ```
 
-- **React (18+ / 19+, SSR & Next.js App Router safe):** `import { Glass } from 'glascii'`
-- **Vanilla DOM / Svelte / Vue / Solid / Astro (zero React dependency):** `import { mountGlassLens } from 'glascii/core'`
-- **Pure optical parameter helpers:** `import { normalizeGlassParams, GLASS_DEFAULTS } from 'glascii/params'`
+| Import path | Use for | React |
+| --- | --- | --- |
+| `glascii` | `<Glass>`, `mountGlassLens`, `GLASS_PRESETS`, parameter normalizers | **Required, 18+.** Ships `'use client'`; safe in Next.js App Router and SSR |
+| `glascii/react` | `<Glass>` only | Required, 18+ |
+| `glascii/core` | `mountGlassLens`, `GLASS_PRESETS`, bakers | Never imported. Vue, Svelte, Solid, Astro and vanilla DOM **must** use this path |
+| `glascii/params` | `GLASS_DEFAULTS`, `normalizeGlassParams`, `parseGlassParams` | No |
+
+Importing `glascii` without React installed fails with `ERR_MODULE_NOT_FOUND`.
 
 ## Presets
 
-Choose a preset first, then fine-tune individual optical props:
+Pick a preset first, then override individual props (`<Glass preset="prism" frost={4} />`):
 
 | Preset | Best for | Optical character |
 | --- | --- | --- |
 | `clear` | Navbars, buttons, floating toolbars | Crisp refractive rim (`refraction: 0.85`, `depth: 22`, `dispersion: 0.4`, `frost: 1`, `lightIntensity: 0.88`) |
 | `prism` | Hero lenses, switches, sliders, media controls | High-dispersion chromatic edge (`refraction: 1`, `depth: 30`, `dispersion: 0.95`, `frost: 0`, `lightIntensity: 0.95`) |
-| `frost` | Cards, sheets, notifications, overlays over busy imagery | Frosted interior with refractive rim (`refraction: 0.72`, `depth: 22`, `dispersion: 0.3`, `frost: 14`, `lightIntensity: 0.76`) |
+| `frost` | Cards, sheets, notifications over busy imagery | Frosted interior with refractive rim (`refraction: 0.72`, `depth: 22`, `dispersion: 0.3`, `frost: 14`, `lightIntensity: 0.76`) |
 
-## React usage
+## Browser pipeline
 
-```tsx
-import { Glass } from 'glascii'
+The renderer is chosen once, at mount, and exposed as `lens.renderer`. Every iOS browser is WebKit.
 
-export function Navbar({ children }: { children: React.ReactNode }) {
-  return (
-    <Glass as="nav" preset="clear" radius={999} sliceMaps>
-      {children}
-    </Glass>
-  )
-}
-```
+| Engine | `lens.renderer` | What renders |
+| --- | --- | --- |
+| Chrome, Edge, Arc, Brave (desktop and Android) | `'svg'` | `backdrop-filter: url(#filter)` refraction of live DOM, 3/5-tap dispersion, specular rim, 9-slice live resize |
+| Safari, iOS, Firefox with a `backdrop` image | `'backdrop'` | Inline-SVG refraction and 5-tap dispersion of that image, clipped to the corners |
+| Safari, iOS, Firefox over arbitrary DOM | `'safari'` | Curved specular bevel and live frost on `::before`/`::after`, 0 child nodes; live DOM is not displaced |
 
-### Interactive controls
-
-- **Pill / circular buttons:** pass `as="button"` with `radius={999}` (pills) or `ellipse` (perfect circles). Author `style={{ background: 'rgba(...)' }}` tints are preserved automatically.
-- **Resizable cards / sheets / toolbars:** pass `sliceMaps` (and keep `splay={0}`) so Chromium uses an analytical 9-slice atlas and stretches cleanly without rebaking on resize.
-- **Per-corner CSS radii:** omit `radius` to automatically inherit computed CSS `border-radius` (including asymmetric shapes like `border-radius: 16px 16px 0 0`).
-- **Safari / Firefox full refraction over a hero image:** pass `backdrop={imgElement}` (an `HTMLImageElement` behind the glass) to enable inline-SVG optical refraction and dispersion in WebKit and Gecko.
-
-## Vanilla DOM usage
+## Vanilla DOM, Vue, Svelte, Solid, Astro
 
 ```ts
 import { mountGlassLens } from 'glascii/core'
 
-const lens = mountGlassLens(element, {
-  preset: 'prism',
-  refraction: 0.9,
-  dispersion: 0.7,
-  frost: 2,
-  sliceMaps: true,
-})
-
-// Fast-path: updating only `frost` or `saturation` skips map rebaking completely.
-lens.update({ frost: 6 })
-
-// Cleanly removes SVG filters, observers, and inline styles.
-lens.dispose()
+const lens = mountGlassLens(element, { preset: 'prism', refraction: 0.9, sliceMaps: true })
+lens.update({ frost: 6 }) // frost and saturation update CSS directly, no rebake
+lens.dispose() // releases SVG filters, Blob URLs, observers, inline styles
 ```
 
-## Off-main-thread Web Worker baking (recommended for dense dashboards)
+Mount in the framework's client-only hook (Vue `onMounted`, Svelte/Solid `onMount`, an Astro client `<script>`), call `lens.update()` on prop changes and `lens.dispose()` on unmount. Never call `mountGlassLens` during SSR.
+
+## Production recipes (React)
+
+**Pill CTA button.** `as="button"` keeps native button semantics; author `style.background` tints are preserved.
+
+```tsx
+import { Glass } from 'glascii'
+
+export function CtaButton({ children, onClick }: { children: React.ReactNode; onClick?: () => void }) {
+  return (
+    <Glass as="button" type="button" preset="clear" radius={999} className="cta" onClick={onClick}>
+      {children}
+    </Glass>
+  )
+}
+// CSS: .cta { padding: 12px 22px; transition: transform 160ms ease } .cta:active { transform: scale(0.96) }
+```
+
+Use `ellipse` instead of `radius` for perfectly circular icon buttons. Native `disabled` forwards straight to the underlying `<button>` while `lensDisabled` controls optical lens mounting independently.
+
+**Sticky navbar or tab bar.** Width tracks the viewport, so use `sliceMaps` (with the default `splay: 0`) for zero-rebake live resize in Chromium.
+
+```tsx
+<Glass as="nav" preset="clear" radius={999} sliceMaps className="navbar">
+  {links}
+</Glass>
+// CSS: .navbar { position: sticky; top: 12px; z-index: 10 }
+```
+
+For a bottom tab bar or sheet with asymmetric corners, omit `radius` and set CSS `border-radius: 16px 16px 0 0`; per-corner radii are read from computed style.
+
+**Frosted card over imagery.** In Chromium the card refracts live DOM anyway; `backdrop` gives Safari, iOS and Firefox real refraction of the photo.
+
+```tsx
+import { useState } from 'react'
+import { Glass } from 'glascii'
+
+export function PhotoCard({ src, alt, children }: { src: string; alt: string; children: React.ReactNode }) {
+  const [img, setImg] = useState<HTMLImageElement | null>(null)
+  return (
+    <figure className="photo">
+      <img ref={setImg} src={src} alt={alt} />
+      <Glass preset="frost" backdrop={img} lensDisabled={!img} className="photo-card">
+        {children}
+      </Glass>
+    </figure>
+  )
+}
+// CSS: .photo { position: relative } .photo-card { position: absolute; inset: auto 16px 16px; border-radius: 20px }
+```
+
+`lensDisabled={!img}` delays mounting until the image node exists, because a `backdrop` supplied after mount cannot switch the renderer. Keep the card and image in the same positioned container. If the card moves relative to the image (slide-in, drag, parallax), `<Glass>` exposes no lens handle: call `mountGlassLens` in a `useEffect` instead and call `lens.syncBackdrop()` after each move.
+
+## Converting existing CSS glass
+
+- Delete the surface's old `background`, `backdrop-filter` and `border`: `tint` owns the fill and `frost` the blur (`frost` ≈ old blur px ÷ 0.42).
+- Entrances: animate `transform` and `visibility`, never ancestor `opacity`; replace `filter: drop-shadow()` with `box-shadow`.
+- Tell the user what iPhone gets: glass over live DOM (navbars, pills) shows bevel and frost, not displacement; only surfaces with a `backdrop` image refract.
+
+## Props and options
+
+| Prop | Type | Default | Range and behavior |
+| --- | --- | --- | --- |
+| `preset` | `'clear' \| 'prism' \| 'frost'` | `undefined` | Base optical material preset; explicit props override individual fields |
+| `refraction` | `number` | `0.8` | `0` to `1`. Inward optical bend along the bevel |
+| `depth` | `number` | `20` | `1` to `100`. Refracting bevel width in CSS pixels |
+| `dispersion` | `number` | `0.5` | `0` to `1`. Chromatic spread; switches from 3 taps to 5 taps above 1.5 px |
+| `frost` | `number` | `4` | `0` to `100`. Pre-refraction native CSS Gaussian blur at 0.42 px per unit |
+| `lightAngle` | `number` | `-45` | `-180` to `180`. Specular rim light angle in degrees, clockwise from top |
+| `lightIntensity` | `number` | `0.8` | `0` to `1`. Brightness of the additive 1 px specular rim highlight |
+| `splay` | `number` | `0` | `0` to `1`. Radial curvature across the interior; `0` keeps 9-slice active |
+| `radius` | `number \| CornerRadii` | CSS `border-radius` | Uniform radius in px, `999` for pills, or per-corner radius object |
+| `cornerShape` | `'round' \| 'squircle' \| 'bevel'` | `'round'` | Circular arc, continuous superellipse squircle, or chamfered bevel |
+| `ellipse` | `boolean` | `false` | Uses an inscribed ellipse signed-distance field for circles and pills |
+| `sliceMaps` | `boolean` | `false` | Bakes an analytical 9-slice corner atlas for zero-rebake live resizing |
+| `saturation` | `number` | `1` | CSS backdrop saturation multiplier |
+| `tint` | `string \| null` | preset tint | Surface tint color; pass `null` to disable tinting |
+| `backdrop` | `HTMLImageElement \| null` | `undefined` | Enables full inline-SVG refraction and dispersion in Safari and Firefox |
+| `motion` | `'lens' \| 'refraction' \| 'frost' \| null` | `null` | Temporary quality tier during high-frequency drag gestures |
+| `baker` | `GlassLensBaker` | shared singleton | Custom baker instance, including off-main-thread Web Worker bakers |
+| `as` | `keyof HTMLElementTagNameMap` | `'div'` | React only. Polymorphic host HTML tag |
+| `lensDisabled` | `boolean` | `false` | React only. Disables lens mounting without unmounting children (keeps native HTML `disabled` available on form controls) |
+
+## Off-main-thread baking (dense dashboards)
+
+The default baker runs cooperatively on the main thread. For dozens of animated shapes, move baking to a Worker:
 
 ```ts
 // glass-worker.ts
 import { serveGlassLensBakes } from 'glascii/core'
 serveGlassLensBakes(self)
-```
 
-```ts
 // app.ts
 import { createGlassLensBaker, mountGlassLens } from 'glascii/core'
-
 const baker = createGlassLensBaker({
   workerFactory: () => new Worker(new URL('./glass-worker.ts', import.meta.url), { type: 'module' }),
 })
-
-const lens = mountGlassLens(element, { preset: 'clear', baker })
+mountGlassLens(element, { preset: 'clear', sliceMaps: true, baker })
 ```
 
-## Optical parameters
+## Pitfalls
 
-| Prop | Range | Default | Notes |
-| --- | --- | --- | --- |
-| `refraction` | `0..1` | `0.8` | Inward optical bend strength along the rim |
-| `depth` | `1..100` | `20` | Refracting bevel width in CSS px |
-| `dispersion` | `0..1` | `0.5` | Chromatic spread; promotes to 5-tap spectral tent past 1.5 px separation |
-| `frost` | `0..100` | `4` | Pre-refraction Gaussian blur (`0.42 px` per unit) |
-| `lightAngle` | `-180..180` | `-45` | Specular rim light angle in degrees (`0` = top, clockwise) |
-| `lightIntensity` | `0..1` | `0.8` | Additive 1 px rim highlight intensity |
-| `splay` | `0..1` | `0` | Radial normal curvature (`0` keeps analytical 9-slice eligible) |
+1. **Backdrop Root isolation:** no `opacity < 1`, `filter`, `mask-image`, `clip-path`, `mix-blend-mode`, `backdrop-filter`, `isolation: isolate` (or `will-change` on these) on the glass host or any ancestor between it and the content it should refract.
+2. **Glass inside glass:** a glass host is itself a Backdrop Root in Chromium, so a glass pill inside a glass navbar refracts only the navbar's layer. Keep nested controls plain, or make them siblings.
+3. **Keep `splay: 0` on resizable panels:** non-zero `splay` disables the 9-slice atlas, so `sliceMaps` stops helping.
+4. **Animate presses with `transform: scale(...)`,** never `width`, `height` or `padding`: glascii measures the untransformed layout box, so transforms never rebake.
+5. **Wrong import path:** non-React code importing `glascii` pulls in React; use `glascii/core`.
+6. **Late `backdrop`:** the renderer is fixed at mount, so supply the image before mounting (or set `lensDisabled={!img}` until it exists).
+7. **Always dispose imperative lenses:** call `lens.dispose()` on unmount to release Blob URLs and shared `<filter>` definitions.
 
-## Pitfalls to avoid
-
-1. **Backdrop Root isolation:** avoid placing `opacity < 1`, `filter`, `mask-image`, or `isolation: isolate` on an ancestor between the glass surface and the backdrop you want to refract.
-2. **Preserve `splay: 0` for resizable panels:** non-zero `splay` varies normals continuously across the full box and disables analytical 9-slice compression.
-3. **Never scale the layout box during press animations:** animate with `transform: scale(...)` rather than changing `width`/`height`; `glascii` measures untransformed layout dimensions so spring transforms never trigger rebakes.
-4. **Always dispose imperative lenses:** call `lens.dispose()` when unmounting vanilla DOM nodes so decoded map Blob URLs and shared `<filter>` definitions are released.
+More: API reference https://glascii.dev/llms-full.txt · live benchmarks https://glascii.dev/compare

@@ -1,0 +1,41 @@
+# glascii
+
+> Glascii is an open-source TypeScript library for refractive Apple-style Liquid Glass UI on the web — zero WebGL, zero runtime dependencies, Display-P3-immune SVG optical refraction with 5-tap spectral chromatic dispersion in Chromium, inline-SVG backdrop refraction in Safari and Firefox, and zero-child-DOM specular bevels for arbitrary DOM. Created by Aly Yu under the MIT license.
+
+- Install: `npm i glascii` (current release `0.1.2`)
+- Agent skills: `npx skills add myalydev/glascii` (installs both `glascii` UI skill and `glascii-studio` creator motion/poster skill)
+- React: `import { Glass } from 'glascii'` (`'use client'`, SSR and Next.js App Router safe, React 18+ peer)
+- Vanilla DOM, Vue, Svelte, Solid, Astro: `import { mountGlassLens } from 'glascii/core'` (no React import)
+- Size: ~23 KB minified and gzipped for the full engine with React external, ~0.66 KB for `glascii/params`; 0 runtime dependencies, 0 WebGL contexts
+
+## Docs
+
+- [README](https://github.com/myalydev/glascii/blob/main/README.md): Quick start, presets, comparison, collapsible props reference, Web Worker baking, and FAQ.
+- [Complete LLM Reference](https://glascii.dev/llms-full.txt): Full API reference, React and Vanilla DOM examples, Web Worker baking guide, presets, props table, comparison matrix, and FAQ in one plain-Markdown document.
+- [UI Developer Skill (`skills/glascii/SKILL.md`)](https://github.com/myalydev/glascii/blob/main/skills/glascii/SKILL.md): Best practices, production React/DOM recipes, and Backdrop Root pitfalls for Claude Code, Cursor, Codex, and Antigravity.
+- [Creator Studio Skill (`skills/glascii-studio/SKILL.md`)](https://github.com/myalydev/glascii/blob/main/skills/glascii-studio/SKILL.md): Single-file HTML motion graphics, launch reels, kinetic typography, and editorial posters using pinned `glascii/core` ESM over CDN.
+- [Changelog](https://github.com/myalydev/glascii/blob/main/CHANGELOG.md): Version history and release notes.
+
+## Pages
+
+- [Interactive Playground & Components](https://glascii.dev/): Live Liquid Glass hero lens, interactive Workbench components (Slider, Toggle, Buttons, Tab Bar, Search Pill, Notification Card, Media Player), install snippets, and 7-parameter optical Props lab.
+- [Engineering Blog — Liquid Glass on the Web Without WebGL](https://glascii.dev/blog): Deep dive into Display-P3-immune grey+alpha displacement packing, 5-tap spectral chromatic dispersion, analytical 9-slice live resizing, and Safari/Firefox zero-child-DOM specular bevels.
+- [Benchmarks & Architecture Comparison](https://glascii.dev/compare): Side-by-side live benchmarks comparing Glascii against Shared-Canvas WebGL, Full-Box SVG, and naive RGB-Map SVG across Live DOM scrolling, Live Resize, and Display-P3 grid accuracy.
+
+## Source & Package
+
+- [GitHub Repository (`myalydev/glascii`)](https://github.com/myalydev/glascii): Source code, TypeScript types, Bun test suite, and MIT license.
+- [npm Registry](https://www.npmjs.com/package/glascii): Package metadata, exports (`glascii`, `glascii/core`, `glascii/react`, `glascii/params`), and bundle stats.
+- [Releases](https://github.com/myalydev/glascii/releases): Tagged GitHub releases.
+
+## Key Facts
+
+- **Entrypoints**:
+  - `glascii`: `<Glass>` React component, `mountGlassLens`, `GLASS_PRESETS`, parameter normalizers. Imports `react`.
+  - `glascii/core`: React-free imperative runtime (`mountGlassLens`, `GlassLensFilter`, `GlassLensBackdropHost`, `GlassLensSafariOverlay`, `createGlassLensBaker`, `serveGlassLensBakes`) for Vanilla DOM, Vue, Svelte, Solid, and Astro.
+  - `glascii/react`: `<Glass>` polymorphic React component (`as`, ref forwarding, native `disabled` forwarding, `lensDisabled` switch, auto CSS `border-radius`).
+  - `glascii/params`: Pure parameter defaults and normalizers (`GLASS_DEFAULTS`, `normalizeGlassParams`, `parseGlassParams`).
+- **Display-P3 invariance (`0.0 px` drift)**: Encodes X displacement in achromatic grey (`R=G=B`) and Y displacement in alpha (`127..255`), preventing the up to `9.7 px` horizontal shift caused by wide-gamut RGB color-matrix crosstalk in Chromium/Skia.
+- **Adaptive 3-tap / 5-tap spectral dispersion**: Uses 3 taps below `1.5 px` separation and upgrades to a shared 5-tap spectral tent above `1.5 px`, avoiding detached RGB ghost fringes without an 18-pass cost.
+- **Analytical 9-slice resize (`0` rebakes)**: Packs `splay: 0` panels into fixed corner and edge atlases up to `256×` smaller than full-box maps for 60–120 fps live resizing.
+- **Cross-browser rendering**: Native `backdrop-filter: url(#filter)` in Chromium (Chrome, Edge, Arc, Brave), inline-SVG optical refraction via `backdrop` image in Safari/iOS/Firefox, and zero-child-DOM curved specular bevels via a shared Constructable Stylesheet over arbitrary DOM in Safari and Firefox.

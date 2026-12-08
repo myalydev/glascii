@@ -1,6 +1,6 @@
 {
   "name": "glascii",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Refractive Liquid Glass for the web — zero WebGL, Display-P3-immune SVG optical refraction in Chromium and zero-DOM specular bevels in Safari & Firefox.",
   "type": "module",
   "license": "MIT",
@@ -23,7 +23,16 @@
     "react",
     "css",
     "optics",
-    "ui"
+    "ui",
+    "ios-26",
+    "apple-liquid-glass",
+    "nextjs",
+    "svg-displacement-map",
+    "zero-webgl",
+    "refractive-glass",
+    "liquid-glass-react",
+    "display-p3",
+    "glass-ui"
   ],
   "sideEffects": false,
   "engines": {
@@ -61,7 +70,8 @@
     "dist",
     "skills",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "llms.txt"
   ],
   "scripts": {
     "build": "bun -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",

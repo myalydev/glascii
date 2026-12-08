@@ -2,6 +2,19 @@
 
 All notable changes to `glascii` are documented in this file.
 
+## [0.1.2] - 2026-12-08
+
+### Fixed
+- Renamed `<Glass>`'s optical-mount toggle prop from `disabled` to `lensDisabled` so native HTML `disabled` forwards cleanly to `<Glass as="button" disabled>` and other form controls without being shadowed.
+
+### Added
+- Added `skills/glascii-studio/SKILL.md` for non-technical creators building single-file Liquid Glass motion graphics, launch reels, and editorial posters over CDN.
+- Upgraded `skills/glascii/SKILL.md` with the full 19-prop reference, 3-tier `lens.renderer` truth table, production React/DOM recipes, and Backdrop Root conversion rules.
+- Added root `llms.txt` (included in npm package `files`) and expanded npm discovery keywords.
+
+### Docs
+- Streamlined `README.md` with badges, comparison matrix, and collapsible reference sections (props, entrypoints, Web Worker baking, FAQ).
+
 ## [0.1.1] - 2026-12-08
 
 ### Fixed
