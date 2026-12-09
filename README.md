@@ -5,7 +5,7 @@
 [![gzip size](https://img.shields.io/bundlejs/size/glascii?externals=react&label=gzip)](https://bundlejs.com/?q=glascii&config=%7B%22esbuild%22%3A%7B%22external%22%3A%5B%22react%22%5D%7D%7D)
 [![llms.txt](https://img.shields.io/badge/docs-llms.txt-blue)](https://glascii.dev/llms.txt)
 
-https://github.com/user-attachments/assets/11f07905-691a-43e2-818c-f4aab102e0f0
+https://github.com/user-attachments/assets/443afb7e-03ff-450c-8379-1d5a0574aae6
 
 Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filter>` and CSS `backdrop-filter`. Zero WebGL, zero runtime dependencies, `~23 KB` gzip.
 
