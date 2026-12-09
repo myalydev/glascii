@@ -17,20 +17,20 @@ interface DecodedMap {
 
 const CHROMIUM_UA_RE = /(?:\b|Headless)Chrom(e|ium)\/\d/
 const IOS_UA_RE = /\b(CriOS|FxiOS|EdgiOS|OPiOS|iPhone|iPad|iPod)\b/
+const GECKO_UA_RE = /\bGecko\/\d/
 
 // Chromium honors `backdrop-filter: url()`; WebKit (including all iOS browsers) and Gecko ignore it.
+// A wrong `true` paints a flat pane while a wrong `false` still gets the fallback path, so stay strict.
 export function supportsGlassLensBackdrop(userAgent?: string): boolean {
   const ua = userAgent ?? (typeof navigator === 'undefined' ? '' : navigator.userAgent)
+  if (GECKO_UA_RE.test(ua)) return false
   if (CHROMIUM_UA_RE.test(ua) && !IOS_UA_RE.test(ua)) {
     return true
   }
   if (userAgent !== undefined || typeof window === 'undefined') return false
-  // Catch DevTools mobile UA spoofing on live Blink engines.
-  return (
-    'webkitRequestFileSystem' in window ||
-    'EyeDropper' in window ||
-    'DocumentPictureInPicture' in window
-  )
+  // Catch DevTools mobile UA spoofing on live Blink engines. Only Blink-exclusive globals count:
+  // Firefox 151 ships Document Picture-in-Picture, so that API no longer identifies Blink.
+  return 'webkitRequestFileSystem' in window || 'EyeDropper' in window
 }
 
 // Align SDF corners with CSS clipping when `corner-shape` is unsupported.

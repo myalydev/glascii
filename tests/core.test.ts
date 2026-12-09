@@ -192,5 +192,26 @@ describe('optical field, 9-slice atlas, and SVG markup', () => {
         'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:136.0) Gecko/20100101 Firefox/136.0',
       ),
     ).toBe(false)
+
+    // Firefox 151 exposes DocumentPictureInPicture on window; it must not trip Blink detection.
+    const prevWindow = globalThis.window
+    const prevNavigator = globalThis.navigator
+    try {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: { DocumentPictureInPicture: function DocumentPictureInPicture() {} },
+      })
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          userAgent:
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:151.0) Gecko/20100101 Firefox/151.0',
+        },
+      })
+      expect(supportsGlassLensBackdrop()).toBe(false)
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow })
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNavigator })
+    }
   })
 })
