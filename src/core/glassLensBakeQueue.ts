@@ -1,10 +1,8 @@
 // Serialized worker bake queue with LRU blob caching and cooperative page fallback.
 
-import {
-  bakeGlassLensImagesOnPage,
-  bakeGlassLensSafariImagesOnPage,
-  type GlassLensBakedImages,
-  type GlassLensSafariBakedImages,
+import type {
+  GlassLensBakedImages,
+  GlassLensSafariBakedImages,
 } from './glassLensBake.js'
 import type { GlassLensBakeRequest, GlassLensBakeResponse } from './glassLensBakeProtocol.js'
 import type { GlassLensFieldInput } from './glassLensField.js'
@@ -102,8 +100,18 @@ export function createGlassLensBaker(
     deadlineMs?: number
   } = {},
 ): GlassLensBaker {
-  const fallback = options.fallback ?? bakeGlassLensImagesOnPage
-  const safariFallback = options.safariFallback ?? bakeGlassLensSafariImagesOnPage
+  const fallback =
+    options.fallback ??
+    (async (input: GlassLensFieldInput, signal: AbortSignal, slice: boolean) => {
+      const { bakeGlassLensImagesOnPage } = await import('./glassLensBake.js')
+      return bakeGlassLensImagesOnPage(input, signal, slice)
+    })
+  const safariFallback =
+    options.safariFallback ??
+    (async (input: GlassLensFieldInput, signal: AbortSignal) => {
+      const { bakeGlassLensSafariImagesOnPage } = await import('./glassLensBake.js')
+      return bakeGlassLensSafariImagesOnPage(input, signal)
+    })
   const deadlineMs = options.deadlineMs ?? BAKE_DEADLINE_MS
   const pending = new Map<string, Pending>()
   const cache = new Map<string, { payload: BakedPayload; bytes: number }>()

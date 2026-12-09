@@ -101,7 +101,9 @@ export {
 
 export {
   createGlassLensLiveStretch,
+  glassLensNeedsSlicePromotion,
   type GlassLensLiveStretch,
+  type GlassLensSliceableHost,
 } from './glassLensLiveStretch.js'
 
 export {

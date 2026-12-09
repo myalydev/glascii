@@ -45,7 +45,7 @@ export interface MountGlassLensOptions extends Partial<GlassParams> {
   readonly ellipse?: boolean
   /** Local rotation / mirroring orientation for specular light alignment. */
   readonly orientation?: GlassLensOrientation
-  /** Enable analytical 9-slice atlas maps for zero-rebake live resizing in Chromium. */
+  /** Enable analytical 9-slice atlas maps for zero-rebake live resizing in Chromium, Safari & Firefox. */
   readonly sliceMaps?: boolean
   /** CSS backdrop saturation multiplier (default 1). */
   readonly saturation?: number
@@ -256,6 +256,7 @@ export function mountGlassLens(
     ? new GlassLensBackdropHost(id, {
         baker,
         mapUrls,
+        sliceMaps,
         backdrop: opts.backdrop ?? null,
         overlay: opts.backdropOverlay ?? null,
         scene: opts.backdropScene ?? null,
@@ -423,6 +424,30 @@ export function mountGlassLens(
       }
     }
 
+    // Fast path: 9-slice live stretch during resize in Safari/Firefox inline-SVG backdrop mode.
+    if (
+      !force &&
+      hasBaked &&
+      backdropHost &&
+      sliceMaps &&
+      sizeChanged &&
+      cornersEqual(lastCorners, corners) &&
+      ellipse === lastEllipse &&
+      cornerShape === lastCornerShape &&
+      Math.abs(density - lastDensity) <= 0.01 &&
+      !paramsNeedMapRebake(lastParams, params, 'backdrop')
+    ) {
+      const slices = backdropHost.getSlices()
+      if (slices?.columns && slices.rows) {
+        backdropHost.stretchTo(box.width, box.height, corners)
+        lastWidth = box.width
+        lastHeight = box.height
+        lastParams = params
+        lastSaturation = saturation
+        return true
+      }
+    }
+
     const seq = ++bakeSeq
     lastWidth = box.width
     lastHeight = box.height
@@ -465,6 +490,7 @@ export function mountGlassLens(
 
     if (backdropHost) {
       backdropHost.attach(element, resolveTint())
+      if (hasBaked && sizeChanged) backdropHost.stretchTo(box.width, box.height, corners)
       if (!(await backdropHost.update(input)) || disposed || seq !== bakeSeq) return false
       hasBaked = true
       backdropHost.syncBackdrop()

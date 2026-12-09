@@ -125,11 +125,47 @@ function applyStretchToElement(
   }
 }
 
+export interface GlassLensSliceableHost {
+  getBakedBox(): { readonly width: number; readonly height: number } | null
+  getSlices(): GlassLensSlices | null
+}
+
+export function glassLensNeedsSlicePromotion(
+  host: GlassLensSliceableHost,
+  width: number,
+  height: number,
+  corners?: GlassLensCorners,
+  depth = 0,
+): boolean {
+  const baked = host.getBakedBox()
+  if (!baked) return false
+  const slices = host.getSlices()
+  const reach = Math.max(GLASS_BEVEL_PX, depth)
+  // Match glassLensSlices MAX_ATLAS_SHARE (50%) so promotion actually mints an atlas.
+  const bandX = corners
+    ? Math.max(corners.topLeft, corners.bottomLeft, reach) + Math.max(corners.topRight, corners.bottomRight, reach) + 2 * GLASS_BEVEL_PX + 8
+    : 0
+  const bandY = corners
+    ? Math.max(corners.topLeft, corners.topRight, reach) + Math.max(corners.bottomLeft, corners.bottomRight, reach) + 2 * GLASS_BEVEL_PX + 8
+    : 0
+  const canSliceX = !corners || width >= bandX + 8
+  const canSliceY = !corners || height >= bandY + 8
+  const wantX = !slices?.columns && width > baked.width * 1.35 && canSliceX
+  const wantY = !slices?.rows && height > baked.height * 1.35 && canSliceY
+  if (!wantX && !wantY) return false
+  if (corners) {
+    const estAtlasW = slices?.columns || canSliceX ? bandX : width
+    const estAtlasH = slices?.rows || canSliceY ? bandY : height
+    if (estAtlasW * estAtlasH > width * height * 0.5) return false
+  }
+  return true
+}
+
 export interface GlassLensLiveStretch {
   stretchTo(filter: GlassLensFilter, width: number, height: number): boolean
   syncActive(filter: GlassLensFilter): void
   needsSlicePromotion(
-    filter: GlassLensFilter,
+    filter: GlassLensSliceableHost,
     width: number,
     height: number,
     corners?: GlassLensCorners,
@@ -169,28 +205,7 @@ export function createGlassLensLiveStretch(): GlassLensLiveStretch {
       apply(filter, boxW, boxH)
     },
     needsSlicePromotion(filter, width, height, corners, depth = 0) {
-      const baked = filter.getBakedBox()
-      if (!baked) return false
-      const slices = filter.getSlices()
-      const reach = Math.max(GLASS_BEVEL_PX, depth)
-      // Match glassLensSlices MAX_ATLAS_SHARE (50%) so promotion actually mints an atlas.
-      const bandX = corners
-        ? Math.max(corners.topLeft, corners.bottomLeft, reach) + Math.max(corners.topRight, corners.bottomRight, reach) + 2 * GLASS_BEVEL_PX + 8
-        : 0
-      const bandY = corners
-        ? Math.max(corners.topLeft, corners.topRight, reach) + Math.max(corners.bottomLeft, corners.bottomRight, reach) + 2 * GLASS_BEVEL_PX + 8
-        : 0
-      const canSliceX = !corners || width >= bandX + 8
-      const canSliceY = !corners || height >= bandY + 8
-      const wantX = !slices?.columns && width > baked.width * 1.35 && canSliceX
-      const wantY = !slices?.rows && height > baked.height * 1.35 && canSliceY
-      if (!wantX && !wantY) return false
-      if (corners) {
-        const estAtlasW = slices?.columns || canSliceX ? bandX : width
-        const estAtlasH = slices?.rows || canSliceY ? bandY : height
-        if (estAtlasW * estAtlasH > width * height * 0.5) return false
-      }
-      return true
+      return glassLensNeedsSlicePromotion(filter, width, height, corners, depth)
     },
     reset() {
       hasBox = false

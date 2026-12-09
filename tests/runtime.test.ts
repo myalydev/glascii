@@ -2,7 +2,14 @@ import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Glass, type GlassProps } from '../src/index.js'
-import { mountGlassLens, type GlassLensBaker } from '../src/core/index.js'
+import {
+  GlassLensBackdropHost,
+  glassLensNeedsSlicePromotion,
+  mountGlassLens,
+  type GlassLensBaker,
+  type GlassLensSliceableHost,
+} from '../src/core/index.js'
+import { normalizeGlassParams } from '../src/params.js'
 
 function createMockElement(width = 240, height = 120) {
   const styles = new Map<string, { value: string; priority: string }>()
@@ -218,5 +225,287 @@ describe('mountGlassLens lifecycle', () => {
 
     handle.dispose()
     expect(attrs.has('data-glascii-safari-host')).toBe(false)
+  })
+})
+
+describe('glassLensNeedsSlicePromotion & GlassLensBackdropHost 9-slice live resize', () => {
+  test('glassLensNeedsSlicePromotion triggers when stretching past a missing slice axis', () => {
+    const unsliced: GlassLensSliceableHost = {
+      getSlices: () => null,
+      getBakedBox: () => ({ width: 160, height: 120 }),
+    }
+    expect(glassLensNeedsSlicePromotion(unsliced, 160, 120)).toBe(false)
+    expect(glassLensNeedsSlicePromotion(unsliced, 220, 120)).toBe(true)
+
+    const colOnly: GlassLensSliceableHost = {
+      getSlices: () => ({
+        width: 240,
+        height: 120,
+        bakedWidth: 240,
+        bakedHeight: 120,
+        atlasWidth: 180,
+        atlasHeight: 120,
+        columns: { start: 80, end: 160 },
+        rows: null,
+      }),
+      getBakedBox: () => ({ width: 240, height: 120 }),
+    }
+    expect(glassLensNeedsSlicePromotion(colOnly, 480, 120)).toBe(false)
+    expect(glassLensNeedsSlicePromotion(colOnly, 240, 200)).toBe(true)
+
+    const bothAxes: GlassLensSliceableHost = {
+      getSlices: () => ({
+        width: 300,
+        height: 200,
+        bakedWidth: 300,
+        bakedHeight: 200,
+        atlasWidth: 180,
+        atlasHeight: 140,
+        columns: { start: 80, end: 220 },
+        rows: { start: 60, end: 140 },
+      }),
+      getBakedBox: () => ({ width: 300, height: 200 }),
+    }
+    expect(glassLensNeedsSlicePromotion(bothAxes, 640, 420)).toBe(false)
+  })
+
+  test('GlassLensBackdropHost forwards sliceMaps option to baker and stretches 9-sliced SVG in 1:1 user space', async () => {
+    const bakeSliceFlags: boolean[] = []
+    const slices = {
+      width: 300,
+      height: 200,
+      bakedWidth: 300,
+      bakedHeight: 200,
+      atlasWidth: 160,
+      atlasHeight: 140,
+      columns: { start: 70, end: 230 },
+      rows: { start: 60, end: 140 },
+    }
+    const fakeBlob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/png' })
+    const mockBaker: GlassLensBaker = {
+      bake(_slot, _input, options) {
+        bakeSliceFlags.push(options?.slice === true)
+        return Promise.resolve({
+          width: 300,
+          height: 200,
+          displacement: fakeBlob,
+          displacementY: options?.slice ? fakeBlob : null,
+          light: fakeBlob,
+          shade: null,
+          shadowShade: false,
+          maxOffset: 28,
+          lightMax: 0.9,
+          shadeMax: 0,
+          ...(options?.slice ? { slices } : {}),
+        })
+      },
+      bakeSafari: () => new Promise(() => {}),
+      cancel() {},
+      dispose() {},
+    }
+
+    const origDocument = globalThis.document
+    const origImage = globalThis.Image
+    const origUrl = globalThis.URL
+    const origCreateObjectURL = URL.createObjectURL
+    const origRevokeObjectURL = URL.revokeObjectURL
+
+    interface MockDomNode {
+      tagName: string
+      style: CSSStyleDeclaration
+      attrs: Map<string, string>
+      styleMap: Map<string, string>
+      children: MockDomNode[]
+      firstChild: MockDomNode | null
+      isConnected: boolean
+      innerHTML: string
+      setAttribute(k: string, v: string): void
+      getAttribute(k: string): string | null
+      removeAttribute(k: string): void
+      insertBefore(child: MockDomNode): MockDomNode
+      prepend(child: MockDomNode): void
+      remove(): void
+      querySelector(): null
+      getBoundingClientRect(): DOMRect
+    }
+
+    const makeMockDomNode = (tag: string): MockDomNode => {
+      const attrs = new Map<string, string>()
+      const styleMap = new Map<string, string>()
+      let innerHtml = ''
+      const children: MockDomNode[] = []
+      const style = new Proxy(
+        {
+          cssText: '',
+          setProperty(k: string, v: string) {
+            styleMap.set(k, v)
+          },
+          getPropertyValue(k: string) {
+            return styleMap.get(k) ?? ''
+          },
+          getPropertyPriority() {
+            return ''
+          },
+          removeProperty(k: string) {
+            styleMap.delete(k)
+          },
+        } as unknown as CSSStyleDeclaration,
+        {
+          set(target, prop, value) {
+            if (typeof prop === 'string') {
+              styleMap.set(prop, String(value))
+              ;(target as unknown as Record<string, unknown>)[prop] = value
+            }
+            return true
+          },
+          get(target, prop) {
+            if (typeof prop === 'string' && prop in target) {
+              return (target as unknown as Record<string, unknown>)[prop]
+            }
+            return typeof prop === 'string' ? (styleMap.get(prop) ?? '') : undefined
+          },
+        },
+      )
+      const node: MockDomNode = {
+        tagName: tag.toUpperCase(),
+        style,
+        attrs,
+        styleMap,
+        children,
+        firstChild: null,
+        isConnected: true,
+        get innerHTML() {
+          return innerHtml
+        },
+        set innerHTML(html: string) {
+          innerHtml = html
+        },
+        setAttribute(k: string, v: string) {
+          attrs.set(k, v)
+        },
+        getAttribute(k: string) {
+          return attrs.get(k) ?? null
+        },
+        removeAttribute(k: string) {
+          attrs.delete(k)
+        },
+        insertBefore(child: MockDomNode) {
+          children.unshift(child)
+          node.firstChild = children[0] ?? null
+          return child
+        },
+        prepend(child: MockDomNode) {
+          children.unshift(child)
+          node.firstChild = children[0] ?? null
+        },
+        remove() {},
+        querySelector() {
+          return null
+        },
+        getBoundingClientRect: () => ({
+          left: 0,
+          top: 0,
+          right: 300,
+          bottom: 200,
+          width: 300,
+          height: 200,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }),
+      }
+      return node
+    }
+
+    const hostEl = makeMockDomNode('div')
+    const mockDoc = {
+      createElement: (tag: string) => makeMockDomNode(tag),
+      defaultView: {
+        getComputedStyle: () => ({ position: 'relative' }),
+      },
+    }
+    ;(hostEl as unknown as { ownerDocument: unknown }).ownerDocument = mockDoc
+
+    let blobSeq = 0
+    URL.createObjectURL = () => `blob:unit-${++blobSeq}`
+    URL.revokeObjectURL = () => {}
+    globalThis.document = mockDoc as unknown as Document
+    globalThis.Image = class {
+      src = ''
+      decode() {
+        return Promise.resolve()
+      }
+    } as unknown as typeof Image
+
+    try {
+      const host = new GlassLensBackdropHost('unit-backdrop-9slice', {
+        baker: mockBaker,
+        mapUrls: 'object',
+        sliceMaps: true,
+        scene: {
+          renderMarkup: () => '<rect x="0" y="0" width="100" height="100" fill="#fff"/>',
+          sync() {},
+        },
+      })
+      host.attach(hostEl as unknown as HTMLElement)
+
+      const updated = await host.update({
+        width: 300,
+        height: 200,
+        density: 1,
+        corners: { topLeft: 32, topRight: 32, bottomRight: 32, bottomLeft: 32 },
+        lens: normalizeGlassParams({}),
+      })
+
+      expect(updated).toBe(true)
+      expect(bakeSliceFlags).toEqual([true])
+      expect(host.getSlices()).toEqual(slices)
+      expect(host.getBakedBox()).toEqual({ width: 300, height: 200 })
+
+      const layer = hostEl.children[0]
+      expect(layer).toBeDefined()
+      expect(layer?.innerHTML).toContain('viewBox="0 0 300 200"')
+      expect(layer?.innerHTML).toContain('feOffset')
+
+      const stretched = host.stretchTo(520, 340, {
+        topLeft: 32,
+        topRight: 32,
+        bottomRight: 32,
+        bottomLeft: 32,
+      })
+      expect(stretched).toBe(true)
+      // Stretching must not trigger another bake.
+      expect(bakeSliceFlags).toEqual([true])
+      expect(layer?.innerHTML).toContain('viewBox="0 0 520 340"')
+      expect(layer?.style.clipPath).toContain('32px')
+
+      host.dispose()
+
+      const unslicedHost = new GlassLensBackdropHost('unit-backdrop-unsliced', {
+        baker: mockBaker,
+        mapUrls: 'object',
+        scene: {
+          renderMarkup: () => '<rect x="0" y="0" width="100" height="100" fill="#fff"/>',
+          sync() {},
+        },
+      })
+      unslicedHost.attach(hostEl as unknown as HTMLElement)
+      await unslicedHost.update({
+        width: 300,
+        height: 200,
+        density: 1,
+        corners: { topLeft: 32, topRight: 32, bottomRight: 32, bottomLeft: 32 },
+        lens: normalizeGlassParams({}),
+      })
+      expect(bakeSliceFlags).toEqual([true, false])
+      expect(unslicedHost.getSlices()).toBeNull()
+      unslicedHost.dispose()
+    } finally {
+      globalThis.document = origDocument
+      globalThis.Image = origImage
+      URL.createObjectURL = origCreateObjectURL
+      URL.revokeObjectURL = origRevokeObjectURL
+      globalThis.URL = origUrl
+    }
   })
 })

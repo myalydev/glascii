@@ -13,6 +13,7 @@ import {
   type GlassLensMapLease,
   type GlassLensMapUrls,
 } from './glassLensMapCache.js'
+import type { GlassLensSlices } from './glassLensSlices.js'
 import { glassLensFilterVariantMarkup } from './glassLensSvg.js'
 
 const BACKDROP_ATTR = 'data-glascii-backdrop'
@@ -220,6 +221,38 @@ export function buildGlassClipShapeMarkup(
   return `<path d="${path}"/>`
 }
 
+function buildLayerClipCss(
+  width: number,
+  height: number,
+  corners: GlassLensCorners,
+  ellipse: boolean,
+): string {
+  if (ellipse) return 'ellipse(50% 50% at 50% 50%)'
+  const w = Math.max(1, width)
+  const h = Math.max(1, height)
+  const rawTl = Math.max(0, corners.topLeft)
+  const rawTr = Math.max(0, corners.topRight)
+  const rawBr = Math.max(0, corners.bottomRight)
+  const rawBl = Math.max(0, corners.bottomLeft)
+  const scale = Math.min(
+    1,
+    rawTl + rawTr > 0 ? w / (rawTl + rawTr) : 1,
+    rawBl + rawBr > 0 ? w / (rawBl + rawBr) : 1,
+    rawTl + rawBl > 0 ? h / (rawTl + rawBl) : 1,
+    rawTr + rawBr > 0 ? h / (rawTr + rawBr) : 1,
+  )
+  return `inset(0 round ${n(rawTl * scale)}px ${n(rawTr * scale)}px ${n(rawBr * scale)}px ${n(rawBl * scale)}px)`
+}
+
+function cornersClose(a: GlassLensCorners, b: GlassLensCorners): boolean {
+  return (
+    Math.abs(a.topLeft - b.topLeft) < 0.05 &&
+    Math.abs(a.topRight - b.topRight) < 0.05 &&
+    Math.abs(a.bottomRight - b.bottomRight) < 0.05 &&
+    Math.abs(a.bottomLeft - b.bottomLeft) < 0.05
+  )
+}
+
 function geometryKey(input: GlassLensFilterInput): string {
   const { corners, lens } = input
   const shadows = input.innerShadows
@@ -271,6 +304,7 @@ function restoreProp(el: HTMLElement, prop: string, value: string, priority: str
 export interface GlassLensBackdropOptions {
   readonly baker: GlassLensBaker
   readonly mapUrls: GlassLensMapUrls
+  readonly sliceMaps?: boolean
   readonly backdrop?: HTMLImageElement | null
   readonly overlay?: GlassLensBackdropOverlay | null
   readonly scene?: GlassLensBackdropScene | null
@@ -283,6 +317,12 @@ interface HostState {
   readonly saved: readonly [prop: string, value: string, priority: string][]
 }
 
+interface LiveBox {
+  readonly width: number
+  readonly height: number
+  readonly corners: GlassLensCorners
+}
+
 interface BakedState {
   readonly key: string
   readonly width: number
@@ -290,6 +330,8 @@ interface BakedState {
   readonly corners: GlassLensCorners
   readonly ellipse: boolean
   readonly displacementHref: string
+  readonly displacementYHref: string | null
+  readonly slices: GlassLensSlices | null
   readonly lightHref: string | null
   readonly shadeHref: string | null
   readonly maxOffset: number
@@ -310,6 +352,7 @@ export class GlassLensBackdropHost {
   private tint: string | null
   private host: HostState | null = null
   private baked: BakedState | null = null
+  private liveBox: LiveBox | null = null
   private lastLens: Pick<GlassParams, 'dispersion' | 'frost'> = { dispersion: 0, frost: 0 }
   private leases: GlassLensMapLease[] = []
   private pending = new Set<GlassLensMapLease[]>()
@@ -451,25 +494,31 @@ export class GlassLensBackdropHost {
         params: input.lens,
         density: input.density,
       },
-      { slice: false },
+      { slice: this.options.sliceMaps === true },
     )
     if (!maps || this.disposed || generation !== this.generation) return false
 
     const kind = this.options.mapUrls
     const displacementLease = acquireGlassLensMap(maps.displacement, kind)
+    const displacementYLease = maps.displacementY
+      ? acquireGlassLensMap(maps.displacementY, kind)
+      : null
     const lightLease = maps.light ? acquireGlassLensMap(maps.light, kind) : null
     const shadeLease = maps.shade ? acquireGlassLensMap(maps.shade, kind) : null
     const fresh: GlassLensMapLease[] = [displacementLease]
+    if (displacementYLease) fresh.push(displacementYLease)
     if (lightLease) fresh.push(lightLease)
     if (shadeLease) fresh.push(shadeLease)
     this.pending.add(fresh)
 
     let displacementHref: string
+    let displacementYHref: string | null
     let lightHref: string | null
     let shadeHref: string | null
     try {
-      ;[displacementHref, lightHref, shadeHref] = await Promise.all([
+      ;[displacementHref, displacementYHref, lightHref, shadeHref] = await Promise.all([
         displacementLease.url,
+        displacementYLease ? displacementYLease.url : null,
         lightLease ? lightLease.url : null,
         shadeLease ? shadeLease.url : null,
       ])
@@ -493,6 +542,8 @@ export class GlassLensBackdropHost {
       corners: { ...input.corners },
       ellipse: input.ellipse === true,
       displacementHref,
+      displacementYHref,
+      slices: maps.slices ?? null,
       lightHref,
       shadeHref,
       maxOffset: maps.maxOffset,
@@ -500,6 +551,7 @@ export class GlassLensBackdropHost {
       shadeMax: maps.shadeMax,
       shadowShade: maps.shadowShade === true,
     }
+    this.liveBox = null
     const stale = this.leases
     this.leases = fresh
     this.renderSvg()
@@ -507,15 +559,57 @@ export class GlassLensBackdropHost {
     return true
   }
 
+  private activeBox(): LiveBox | null {
+    if (this.liveBox) return this.liveBox
+    if (!this.baked) return null
+    return {
+      width: this.baked.width,
+      height: this.baked.height,
+      corners: this.baked.corners,
+    }
+  }
+
+  /**
+   * Resize the inline SVG lens in 1:1 user space without re-baking PNG maps.
+   * When baked with `sliceMaps: true`, 9-slice corners stay exact physical pixels with zero
+   * corner detachment or bevel distortion on Safari/WebKit and Firefox.
+   */
+  stretchTo(width: number, height: number, corners?: GlassLensCorners): boolean {
+    if (this.disposed || !this.baked) return false
+    const w = Math.max(1, width)
+    const h = Math.max(1, height)
+    const nextCorners = corners ? { ...corners } : this.baked.corners
+    const current = this.activeBox()
+    if (
+      current &&
+      Math.abs(current.width - w) < 0.05 &&
+      Math.abs(current.height - h) < 0.05 &&
+      cornersClose(current.corners, nextCorners)
+    ) {
+      return true
+    }
+    this.liveBox = { width: w, height: h, corners: nextCorners }
+    if (this.host) this.renderSvg()
+    return true
+  }
+
+  getSlices(): GlassLensSlices | null {
+    return this.baked?.slices ?? null
+  }
+
+  getBakedBox(): { readonly width: number; readonly height: number } | null {
+    return this.baked ? { width: this.baked.width, height: this.baked.height } : null
+  }
+
   private measureSceneRects(): {
     readonly bg: BackdropImageRect | null
     readonly overlay: BackdropImageRect | null
   } {
     const host = this.host
-    const baked = this.baked
+    const box = this.activeBox()
     const backdrop = this.backdrop
     const overlay = this.overlay
-    if (!host || !baked || (!backdrop && !overlay)) return { bg: null, overlay: null }
+    if (!host || !box || (!backdrop && !overlay)) return { bg: null, overlay: null }
 
     const lensRect = host.element.getBoundingClientRect()
     if (lensRect.width <= 0 || lensRect.height <= 0) return { bg: null, overlay: null }
@@ -541,8 +635,8 @@ export class GlassLensBackdropHost {
           lensTop: lensRect.top,
           lensWidth: lensRect.width,
           lensHeight: lensRect.height,
-          viewWidth: baked.width,
-          viewHeight: baked.height,
+          viewWidth: box.width,
+          viewHeight: box.height,
         })
       }
     }
@@ -553,7 +647,7 @@ export class GlassLensBackdropHost {
       if (boundsEl) {
         const boundsRect = boundsEl === backdrop && plateRect ? plateRect : boundsEl.getBoundingClientRect()
         if (boundsRect.width > 0 && boundsRect.height > 0) {
-          overlayRect = computeOverlayImageRect(boundsRect, lensRect, baked.width, baked.height)
+          overlayRect = computeOverlayImageRect(boundsRect, lensRect, box.width, box.height)
         }
       }
     }
@@ -564,10 +658,11 @@ export class GlassLensBackdropHost {
   private renderSvg(): void {
     const host = this.host
     const baked = this.baked
-    if (!host || !baked) return
+    const box = this.activeBox()
+    if (!host || !baked || !box) return
     const href = this.backdrop ? resolveBackdropHref(this.backdrop) : ''
     const overlayHref = this.overlay?.href ?? ''
-    const fallbackRect: BackdropImageRect = { x: 0, y: 0, width: baked.width, height: baked.height }
+    const fallbackRect: BackdropImageRect = { x: 0, y: 0, width: box.width, height: box.height }
     const measured = this.measureSceneRects()
     const bgRect = this.backdrop ? (measured.bg ?? fallbackRect) : null
     const overlayRect = overlayHref ? (measured.overlay ?? fallbackRect) : null
@@ -581,9 +676,11 @@ export class GlassLensBackdropHost {
         id: filterId,
         x: 0,
         y: 0,
-        width: baked.width,
-        height: baked.height,
+        width: box.width,
+        height: box.height,
         displacementHref: baked.displacementHref,
+        ...(baked.displacementYHref ? { displacementYHref: baked.displacementYHref } : {}),
+        ...(baked.slices ? { slices: baked.slices } : {}),
         lightHref: baked.lightHref,
         shadeHref: baked.shadeHref,
         maxOffset: baked.maxOffset,
@@ -597,13 +694,16 @@ export class GlassLensBackdropHost {
       'full',
     )
     const clipShape = buildGlassClipShapeMarkup(
-      baked.width,
-      baked.height,
-      baked.corners,
+      box.width,
+      box.height,
+      box.corners,
       baked.ellipse,
     )
-    const w = n(baked.width)
-    const h = n(baked.height)
+    const layerClip = buildLayerClipCss(box.width, box.height, box.corners, baked.ellipse)
+    host.layer.style.clipPath = layerClip
+    host.layer.style.setProperty('-webkit-clip-path', layerClip)
+    const w = n(box.width)
+    const h = n(box.height)
     const tintFill = this.tint ?? 'none'
     const bgMarkup =
       this.backdrop && bgRect
@@ -614,7 +714,7 @@ export class GlassLensBackdropHost {
         ? `<image data-glascii-overlay href="${escapeXmlAttr(overlayHref)}" x="${n(overlayRect.x)}" y="${n(overlayRect.y)}" width="${n(overlayRect.width)}" height="${n(overlayRect.height)}" preserveAspectRatio="none"/>`
         : ''
     const sceneMarkup = this.scene
-      ? `<g data-glascii-scene>${this.scene.renderMarkup(baked.width, baked.height, margin)}</g>`
+      ? `<g data-glascii-scene>${this.scene.renderMarkup(box.width, box.height, margin)}</g>`
       : ''
     // Atomic innerHTML swap guarantees WebKit parses <svg> fresh and invalidates its filter tree.
     host.layer.innerHTML =
@@ -639,12 +739,13 @@ export class GlassLensBackdropHost {
     this.lastOverlayHref = overlayHref
     this.lastOverlayRect = overlayRect
     if (this.scene && this.sceneGroupEl) {
-      this.scene.sync(this.sceneGroupEl, baked.width, baked.height)
+      this.scene.sync(this.sceneGroupEl, box.width, box.height)
     }
   }
 
   syncBackdrop(): void {
-    if (!this.active || !this.host || !this.baked) return
+    const box = this.activeBox()
+    if (!this.active || !this.host || !this.baked || !box) return
     const href = this.backdrop ? resolveBackdropHref(this.backdrop) : ''
     const overlayHref = this.overlay?.href ?? ''
     if (
@@ -669,7 +770,7 @@ export class GlassLensBackdropHost {
       }
     }
     if (this.scene && this.sceneGroupEl) {
-      this.scene.sync(this.sceneGroupEl, this.baked.width, this.baked.height)
+      this.scene.sync(this.sceneGroupEl, box.width, box.height)
     }
   }
 
@@ -714,6 +815,7 @@ export class GlassLensBackdropHost {
     this.disposed = true
     this.detach()
     this.baked = null
+    this.liveBox = null
     for (const lease of this.leases) lease.release()
     this.leases = []
   }
