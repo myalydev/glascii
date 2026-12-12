@@ -80,7 +80,7 @@ function createMockElement(width = 240, height = 120) {
           borderTopRightRadius: '20px',
           borderBottomRightRadius: '0px',
           borderBottomLeftRadius: '0px',
-          backgroundColor: 'rgba(0, 0, 0, 0)',
+          backgroundColor: styles.get('background-color')?.value ?? 'rgba(0, 0, 0, 0)',
           backgroundImage: 'none',
           overflowX: 'visible',
           overflowY: 'visible',
@@ -169,20 +169,22 @@ describe('mountGlassLens lifecycle', () => {
     expect(handle.renderer).toBe('svg')
     expect(bakeCalls).toBe(1)
     expect(styles.get('backdrop-filter')?.value).toContain('blur(')
-    expect(styles.get('background')?.value).toBe('rgba(255, 255, 255, 0.16)')
+    expect(styles.get('background-color')?.value).toBe('rgba(255, 255, 255, 0.16)')
 
     handle.update({ frost: 20 })
-    expect(bakeCalls).toBe(2)
+    expect(bakeCalls).toBe(1)
+    expect(styles.get('backdrop-filter')?.value).toContain('blur(8.4px)')
+    expect(styles.get('background-color')?.value).toBe('rgba(255, 255, 255, 0.16)')
 
     handle.dispose()
     expect(cancelCalls).toBeGreaterThanOrEqual(1)
     expect(styles.get('backdrop-filter')?.value).toBe('blur(2px)')
-    expect(styles.has('background')).toBe(false)
+    expect(styles.has('background-color')).toBe(false)
   })
 
   test('preserves author background color instead of overwriting with preset tint', () => {
     const { element, styles } = createMockElement(180, 44)
-    element.style.setProperty('backgroundColor', 'rgba(0, 136, 255, 0.8)')
+    element.style.setProperty('background-color', 'rgba(0, 136, 255, 0.8)')
     const mockBaker: GlassLensBaker = {
       bake: () => new Promise(() => {}),
       bakeSafari: () => new Promise(() => {}),
@@ -196,8 +198,53 @@ describe('mountGlassLens lifecycle', () => {
       baker: mockBaker,
     })
 
-    expect(styles.has('background')).toBe(false)
+    expect(styles.get('background-color')?.value).toBe('rgba(0, 136, 255, 0.8)')
     handle.dispose()
+  })
+
+  test('coalesces CSS updates but snapshots orientation, replacement and disposal', () => {
+    const { element } = createMockElement()
+    const rotation = { rotation: 0, mirrored: false }
+    let calls = 0
+    const baker: GlassLensBaker = {
+      bake() { calls++; return new Promise(() => {}) },
+      bakeSafari() { return new Promise(() => {}) },
+      cancel() {},
+      dispose() {},
+    }
+    const handle = mountGlassLens(element, { renderer: 'svg', orientation: rotation, baker })
+    handle.update({ saturation: 2, tint: 'red' })
+    expect(calls).toBe(1)
+    rotation.rotation = 30
+    handle.update({ orientation: rotation })
+    expect(calls).toBe(2)
+    handle.update({ orientation: { ...rotation } })
+    expect(calls).toBe(2)
+    handle.update({ variants: ['full'] })
+    handle.update({ variants: ['full'] })
+    expect(calls).toBe(3)
+    handle.dispose()
+    handle.update({ id: 'late' })
+    expect(calls).toBe(3)
+  })
+
+  test('failed automatic work is reported and the same request can retry', async () => {
+    const { element } = createMockElement()
+    const failure = new Error('encode failed')
+    const errors: unknown[] = []
+    const baker: GlassLensBaker = {
+      bake: () => Promise.reject(failure),
+      bakeSafari: () => Promise.resolve(null),
+      cancel() {},
+      dispose() {},
+    }
+    const h = mountGlassLens(element, { renderer: 'svg', baker, onBakeError: e => errors.push(e) })
+    await Bun.sleep(0)
+    h.update({})
+    await Bun.sleep(0)
+    expect(errors).toEqual([failure, failure])
+    await expect(h.refresh()).rejects.toThrow('encode failed')
+    h.dispose()
   })
 
   test('routes to safari overlay mode when renderer is safari', () => {
@@ -499,6 +546,20 @@ describe('glassLensNeedsSlicePromotion & GlassLensBackdropHost 9-slice live resi
       })
       expect(bakeSliceFlags).toEqual([true, false])
       expect(unslicedHost.getSlices()).toBeNull()
+      const base = {
+        width: 300, height: 200, density: 1,
+        corners: { topLeft: 32, topRight: 32, bottomRight: 32, bottomLeft: 32 },
+        lens: normalizeGlassParams({}),
+      }
+      const stale = unslicedHost.update({ ...base, width: 400 })
+      expect(await unslicedHost.update(base)).toBe(true)
+      expect(await stale).toBe(false)
+      expect(unslicedHost.getBakedBox()?.width).toBe(300)
+      const beforeRotation = bakeSliceFlags.length
+      for (const rotation of [15, 30, 30]) {
+        await unslicedHost.update({ ...base, orientation: { rotation, mirrored: false } })
+      }
+      expect(bakeSliceFlags.length - beforeRotation).toBe(2)
       unslicedHost.dispose()
     } finally {
       globalThis.document = origDocument

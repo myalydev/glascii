@@ -8,13 +8,15 @@ import type { GlassLensBaker } from './glassLensBakeQueue.js'
 import type { GlassLensFilterInput } from './glassLensFilterHost.js'
 import type { GlassLensCorners } from './glassLensGeometry.js'
 import {
-  acquireGlassLensMap,
+  LensMapSet,
   resolveSupportedGlassCornerShape,
-  type GlassLensMapLease,
   type GlassLensMapUrls,
 } from './glassLensMapCache.js'
 import type { GlassLensSlices } from './glassLensSlices.js'
-import { glassLensFilterVariantMarkup } from './glassLensSvg.js'
+import { glassLensFilterVariantMarkup, patchDispersion, type GlassLensMotionTier } from './glassLensSvg.js'
+
+import { opticalKey } from './mapKey.js'
+import { resolveCssCornerRadii } from './cornerRadii.js'
 
 const BACKDROP_ATTR = 'data-glascii-backdrop'
 const WHITESPACE_RE = /\s+/
@@ -182,21 +184,8 @@ export function buildGlassClipShapeMarkup(
   if (ellipse) {
     return `<ellipse cx="${n(w * 0.5)}" cy="${n(h * 0.5)}" rx="${n(w * 0.5)}" ry="${n(h * 0.5)}"/>`
   }
-  const rawTl = Math.max(0, corners.topLeft)
-  const rawTr = Math.max(0, corners.topRight)
-  const rawBr = Math.max(0, corners.bottomRight)
-  const rawBl = Math.max(0, corners.bottomLeft)
-  const scale = Math.min(
-    1,
-    rawTl + rawTr > 0 ? w / (rawTl + rawTr) : 1,
-    rawBl + rawBr > 0 ? w / (rawBl + rawBr) : 1,
-    rawTl + rawBl > 0 ? h / (rawTl + rawBl) : 1,
-    rawTr + rawBr > 0 ? h / (rawTr + rawBr) : 1,
-  )
-  const tl = rawTl * scale
-  const tr = rawTr * scale
-  const br = rawBr * scale
-  const bl = rawBl * scale
+  const { topLeft: tl, topRight: tr, bottomRight: br, bottomLeft: bl } =
+    resolveCssCornerRadii(corners, { width: w, height: h })
   if (
     Math.abs(tl - tr) < 0.05 &&
     Math.abs(tr - br) < 0.05 &&
@@ -230,18 +219,9 @@ function buildLayerClipCss(
   if (ellipse) return 'ellipse(50% 50% at 50% 50%)'
   const w = Math.max(1, width)
   const h = Math.max(1, height)
-  const rawTl = Math.max(0, corners.topLeft)
-  const rawTr = Math.max(0, corners.topRight)
-  const rawBr = Math.max(0, corners.bottomRight)
-  const rawBl = Math.max(0, corners.bottomLeft)
-  const scale = Math.min(
-    1,
-    rawTl + rawTr > 0 ? w / (rawTl + rawTr) : 1,
-    rawBl + rawBr > 0 ? w / (rawBl + rawBr) : 1,
-    rawTl + rawBl > 0 ? h / (rawTl + rawBl) : 1,
-    rawTr + rawBr > 0 ? h / (rawTr + rawBr) : 1,
-  )
-  return `inset(0 round ${n(rawTl * scale)}px ${n(rawTr * scale)}px ${n(rawBr * scale)}px ${n(rawBl * scale)}px)`
+  const { topLeft, topRight, bottomRight, bottomLeft } =
+    resolveCssCornerRadii(corners, { width: w, height: h })
+  return `inset(0 round ${n(topLeft)}px ${n(topRight)}px ${n(bottomRight)}px ${n(bottomLeft)}px)`
 }
 
 function cornersClose(a: GlassLensCorners, b: GlassLensCorners): boolean {
@@ -251,33 +231,6 @@ function cornersClose(a: GlassLensCorners, b: GlassLensCorners): boolean {
     Math.abs(a.bottomRight - b.bottomRight) < 0.05 &&
     Math.abs(a.bottomLeft - b.bottomLeft) < 0.05
   )
-}
-
-function geometryKey(input: GlassLensFilterInput): string {
-  const { corners, lens } = input
-  const shadows = input.innerShadows
-    ? input.innerShadows
-        .map((s) => `${s.mode}:${s.amount.join(',')}:${s.offsetX},${s.offsetY},${s.blur},${s.spread}`)
-        .join(';')
-    : ''
-  return [
-    input.width,
-    input.height,
-    corners.topLeft,
-    corners.topRight,
-    corners.bottomRight,
-    corners.bottomLeft,
-    input.cornerShape ?? '',
-    input.ellipse ? '1' : '0',
-    input.orientation ?? '',
-    input.density,
-    lens.refraction,
-    lens.depth,
-    lens.lightAngle,
-    lens.lightIntensity,
-    lens.splay,
-    shadows,
-  ].join('|')
 }
 
 function resolveBackdropHref(img: HTMLImageElement): string {
@@ -354,10 +307,11 @@ export class GlassLensBackdropHost {
   private baked: BakedState | null = null
   private liveBox: LiveBox | null = null
   private lastLens: Pick<GlassParams, 'dispersion' | 'frost'> = { dispersion: 0, frost: 0 }
-  private leases: GlassLensMapLease[] = []
-  private pending = new Set<GlassLensMapLease[]>()
+  private readonly maps = new LensMapSet()
   private generation = 0
   private filterSeq = 0
+  private saturation = 1
+  private motion: GlassLensMotionTier | null = null
   private svgImageEl: SVGImageElement | null = null
   private svgOverlayEl: SVGImageElement | null = null
   private sceneGroupEl: SVGGElement | null = null
@@ -447,13 +401,27 @@ export class GlassLensBackdropHost {
   setScene(scene: GlassLensBackdropScene | null): void {
     if (this.disposed || scene === this.scene) return
     this.scene = scene
-    if (this.host && this.baked) this.renderSvg()
+    if (this.baked && this.host) this.renderSvg()
   }
 
   setActive(active: boolean): void {
     if (this.active === active) return
     this.active = active
     if (active) this.syncBackdrop()
+  }
+
+  /** Interactive tiers reuse the original maps. Return to null for full quality. */
+  setMotion(tier: GlassLensMotionTier | null): void {
+    if (this.disposed || tier === this.motion) return
+    this.motion = tier
+    if (this.host && this.baked) this.renderSvg()
+  }
+
+  /** Saturate the filtered image and scene, leaving authored content and tint alone. */
+  setSaturation(value: number): void {
+    if (this.disposed || !Number.isFinite(value) || value < 0 || this.saturation === value) return
+    this.saturation = value
+    if (this.baked && this.host) this.renderSvg()
   }
 
   setTint(tint: string | null): void {
@@ -465,19 +433,37 @@ export class GlassLensBackdropHost {
     }
   }
 
+  /** Apply live values synchronously so a rapid change back to the original value is never skipped. */
+  setOptics({ dispersion, frost }: Pick<GlassParams, 'dispersion' | 'frost'>): boolean {
+    if (this.disposed || !this.baked) return false
+    const sameBlur = this.lastLens.frost === frost
+    if (sameBlur && this.lastLens.dispersion === dispersion) return false
+    const scalesOnly =
+      !this.scene && sameBlur && this.filterEl &&
+      (this.motion !== null || patchDispersion(this.filterEl, this.baked.maxOffset, dispersion))
+    this.lastLens = { dispersion, frost }
+    if (scalesOnly) this.syncBackdrop()
+    else this.renderSvg()
+    return true
+  }
+
   async update(input: GlassLensFilterInput): Promise<boolean> {
     if (this.disposed) return false
-    const key = geometryKey(input)
-    this.lastLens = { dispersion: input.lens.dispersion, frost: input.lens.frost }
-
-    // Frost and dispersion only alter filter markup, not the baked SDF/light/shade maps.
-    if (this.baked && this.baked.key === key) {
-      this.renderSvg()
+    const key = opticalKey(input, input.lens)
+    const { dispersion, frost } = input.lens
+    const box = this.activeBox()
+    const generation = ++this.generation
+    this.maps.cancel()
+    if (this.baked?.key === key && box?.width === input.width && box.height === input.height) {
+      // A → B → A must invalidate B even when the installed maps already match A.
+      this.options.baker.cancel(this.slot)
+      if (!this.setOptics(input.lens)) {
+        if (this.scene) this.renderSvg()
+        else this.syncBackdrop()
+      }
       return true
     }
 
-    const generation = ++this.generation
-    this.releasePending()
     const cornerShape = resolveSupportedGlassCornerShape(input.cornerShape)
     const maps = await this.options.baker.bake(
       this.slot,
@@ -498,65 +484,41 @@ export class GlassLensBackdropHost {
     )
     if (!maps || this.disposed || generation !== this.generation) return false
 
-    const kind = this.options.mapUrls
-    const displacementLease = acquireGlassLensMap(maps.displacement, kind)
-    const displacementYLease = maps.displacementY
-      ? acquireGlassLensMap(maps.displacementY, kind)
-      : null
-    const lightLease = maps.light ? acquireGlassLensMap(maps.light, kind) : null
-    const shadeLease = maps.shade ? acquireGlassLensMap(maps.shade, kind) : null
-    const fresh: GlassLensMapLease[] = [displacementLease]
-    if (displacementYLease) fresh.push(displacementYLease)
-    if (lightLease) fresh.push(lightLease)
-    if (shadeLease) fresh.push(shadeLease)
-    this.pending.add(fresh)
-
-    let displacementHref: string
-    let displacementYHref: string | null
-    let lightHref: string | null
-    let shadeHref: string | null
-    try {
-      ;[displacementHref, displacementYHref, lightHref, shadeHref] = await Promise.all([
-        displacementLease.url,
-        displacementYLease ? displacementYLease.url : null,
-        lightLease ? lightLease.url : null,
-        shadeLease ? shadeLease.url : null,
-      ])
-    } catch (error) {
-      for (const lease of fresh) lease.release()
-      if (this.disposed || generation !== this.generation) return false
-      throw error
-    } finally {
-      this.pending.delete(fresh)
-    }
-
-    if (this.disposed || generation !== this.generation) {
-      for (const lease of fresh) lease.release()
-      return false
-    }
-
-    this.baked = {
-      key,
-      width: input.width,
-      height: input.height,
-      corners: { ...input.corners },
-      ellipse: input.ellipse === true,
-      displacementHref,
-      displacementYHref,
-      slices: maps.slices ?? null,
-      lightHref,
-      shadeHref,
-      maxOffset: maps.maxOffset,
-      lightMax: maps.lightMax,
-      shadeMax: maps.shadeMax,
-      shadowShade: maps.shadowShade === true,
-    }
-    this.liveBox = null
-    const stale = this.leases
-    this.leases = fresh
-    this.renderSvg()
-    for (const lease of stale) lease.release()
-    return true
+    return this.maps.replace(
+      this.options.mapUrls,
+      [maps.displacement, maps.displacementY, maps.light, maps.shade],
+      ([displacementHref, displacementYHref, lightHref, shadeHref]) => {
+        const previous = this.baked
+        const previousLens = this.lastLens
+        const previousBox = this.liveBox
+        this.lastLens = { dispersion, frost }
+        this.baked = {
+          key,
+          width: input.width,
+          height: input.height,
+          corners: { ...input.corners },
+          ellipse: input.ellipse === true,
+          displacementHref,
+          displacementYHref,
+          slices: maps.slices ?? null,
+          lightHref,
+          shadeHref,
+          maxOffset: maps.maxOffset,
+          lightMax: maps.lightMax,
+          shadeMax: maps.shadeMax,
+          shadowShade: maps.shadowShade === true,
+        }
+        this.liveBox = null
+        try {
+          this.renderSvg()
+        } catch (error) {
+          this.baked = previous
+          this.lastLens = previousLens
+          this.liveBox = previousBox
+          throw error
+        }
+      },
+    )
   }
 
   private activeBox(): LiveBox | null {
@@ -671,7 +633,7 @@ export class GlassLensBackdropHost {
     const clipId = `${this.id}-c-${seq}`
     const sigma = this.lastLens.frost * GLASS_FROST_SIGMA_PER_UNIT
     const margin = Math.min(180, Math.ceil(sigma * 3 + baked.maxOffset + 2))
-    const filterXml = glassLensFilterVariantMarkup(
+    let filterXml = glassLensFilterVariantMarkup(
       {
         id: filterId,
         x: 0,
@@ -691,8 +653,16 @@ export class GlassLensBackdropHost {
         frost: this.lastLens.frost,
         margin,
       },
-      'full',
+      this.motion ?? 'full',
     )
+    // Native backdrop CSS already includes blur. Inline SVG must supply its own.
+    if (this.motion === 'frost' && sigma > 0) {
+      filterXml = `<filter id="${filterId}" filterUnits="userSpaceOnUse" x="${-margin}" y="${-margin}" width="${n(box.width + 2 * margin)}" height="${n(box.height + 2 * margin)}" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="${Number(sigma.toFixed(4))}"/></filter>`
+    }
+    if (this.saturation !== 1) {
+      // Apply saturation to the last filter result, before the separate tint layer.
+      filterXml = filterXml.replace('</filter>', `<feColorMatrix type="saturate" values="${this.saturation}"/></filter>`)
+    }
     const clipShape = buildGlassClipShapeMarkup(
       box.width,
       box.height,
@@ -707,11 +677,11 @@ export class GlassLensBackdropHost {
     const tintFill = this.tint ?? 'none'
     const bgMarkup =
       this.backdrop && bgRect
-        ? `<image data-glascii-img href="${escapeXmlAttr(href)}" x="${n(bgRect.x)}" y="${n(bgRect.y)}" width="${n(bgRect.width)}" height="${n(bgRect.height)}" preserveAspectRatio="none"/>`
+        ? `<image data-glascii-img x="${n(bgRect.x)}" y="${n(bgRect.y)}" width="${n(bgRect.width)}" height="${n(bgRect.height)}" preserveAspectRatio="none"/>`
         : ''
     const overlayMarkup =
       overlayHref && overlayRect
-        ? `<image data-glascii-overlay href="${escapeXmlAttr(overlayHref)}" x="${n(overlayRect.x)}" y="${n(overlayRect.y)}" width="${n(overlayRect.width)}" height="${n(overlayRect.height)}" preserveAspectRatio="none"/>`
+        ? `<image data-glascii-overlay x="${n(overlayRect.x)}" y="${n(overlayRect.y)}" width="${n(overlayRect.width)}" height="${n(overlayRect.height)}" preserveAspectRatio="none"/>`
         : ''
     const sceneMarkup = this.scene
       ? `<g data-glascii-scene>${this.scene.renderMarkup(box.width, box.height, margin)}</g>`
@@ -731,6 +701,9 @@ export class GlassLensBackdropHost {
 
     this.svgImageEl = host.layer.querySelector<SVGImageElement>('[data-glascii-img]')
     this.svgOverlayEl = host.layer.querySelector<SVGImageElement>('[data-glascii-overlay]')
+    // Avoid reparsing and copying full image data URLs through the markup parser.
+    this.svgImageEl?.setAttribute('href', href)
+    this.svgOverlayEl?.setAttribute('href', overlayHref)
     this.sceneGroupEl = host.layer.querySelector<SVGGElement>('[data-glascii-scene]')
     this.tintRectEl = host.layer.querySelector<SVGRectElement>('[data-glascii-tint]')
     this.filterEl = host.layer.querySelector<SVGFilterElement>('filter')
@@ -781,14 +754,7 @@ export class GlassLensBackdropHost {
   cancelPendingUpdate(): void {
     this.generation += 1
     this.options.baker.cancel(this.slot)
-    this.releasePending()
-  }
-
-  private releasePending(): void {
-    for (const leases of this.pending) {
-      for (const lease of leases) lease.release()
-    }
-    this.pending.clear()
+    this.maps.cancel()
   }
 
   detach(): void {
@@ -816,7 +782,6 @@ export class GlassLensBackdropHost {
     this.detach()
     this.baked = null
     this.liveBox = null
-    for (const lease of this.leases) lease.release()
-    this.leases = []
+    this.maps.dispose()
   }
 }

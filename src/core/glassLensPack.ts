@@ -1,6 +1,7 @@
 // Display-P3-immune SVG channel packing and direct Safari/Gecko optical bevel & specular SDF baker.
 
 import { GLASS_BEVEL_PX } from '../params.js'
+import { NO_RUNS, runStepsCooperatively, runStepsSync, straightEdgeRuns } from './mapSteps.js'
 import { resolveCssCornerRadii } from './cornerRadii.js'
 import type { GlassLensFieldInput } from './glassLensField.js'
 import {
@@ -115,7 +116,7 @@ function* safariLensMapSteps(input: GlassLensFieldInput): Generator<void, GlassL
   const hasSplay = splay !== 0
   const bevelStrength = hasBevel ? (0.3 + 0.7 * refr) * Math.min(1, depth / 10) : 0
   const rimWidth = 1.55
-  const activeDepth = Math.max(effectiveDepth, rimWidth) + 1 / safeDensity
+  const activeDepth = (hasBevel ? Math.max(effectiveDepth, rimWidth) : rimWidth) + 1 / safeDensity
 
   const bytes = width * height * 4
   const maskOut = hasBevel ? new Uint8ClampedArray(bytes) : null
@@ -125,24 +126,47 @@ function* safariLensMapSteps(input: GlassLensFieldInput): Generator<void, GlassL
   let hasBevelPixels = false
   let hasLightPixels = false
 
+  const lightWords = lightOut && new Uint32Array(lightOut.buffer)
+  const maskWords = maskOut && new Uint32Array(maskOut.buffer)
+  const bevelWords = bevelOut && new Uint32Array(bevelOut.buffer)
+  const { x: repeatX, y: repeatY } = ellipse || hasSplay
+    ? NO_RUNS
+    : straightEdgeRuns(width, height, corners, reach + bevel, safeDensity)
   const pxRow = new Float64Array(width)
   for (let i = 0; i < width; i += 1) pxRow[i] = (i + 0.5) / safeDensity - hx
 
   const scratch = createGlassLensGeometryScratch()
+  const verticalMargin = activeDepth + 1 / safeDensity
   const bandMargin = Math.max(maxCorner, activeDepth) + 1 / safeDensity
-  const canSkipFlatInterior = !ellipse && hx > bandMargin && hy > bandMargin
+  const canSkipFlatInterior = !ellipse && hx > bandMargin && hy > verticalMargin
   const skipStartX = canSkipFlatInterior ? Math.ceil(bandMargin * safeDensity) : width
   const skipEndX = canSkipFlatInterior ? width - Math.ceil(bandMargin * safeDensity) : 0
   const hasSkipRange = canSkipFlatInterior && skipEndX > skipStartX
 
   for (let j = 0; j < height; j += 1) {
     const py = (j + 0.5) / safeDensity - hy
-    const rowInInterior = hasSkipRange && Math.abs(py) < hy - bandMargin
+    const rowInInterior = hasSkipRange && Math.abs(py) < hy - verticalMargin
     const rowOffset = j * width
 
+    if (j >= repeatY && j < height - repeatY) {
+      const previous = rowOffset - width
+      lightWords?.copyWithin(rowOffset, previous, rowOffset)
+      maskWords?.copyWithin(rowOffset, previous, rowOffset)
+      bevelWords?.copyWithin(rowOffset, previous, rowOffset)
+      yield
+      continue
+    }
+    const middle = rowInInterior ? skipStartX : repeatX
     for (let i = 0; i < width; i += 1) {
-      if (rowInInterior && i === skipStartX) {
-        i = skipEndX - 1
+      if (i === middle) {
+        if (!rowInInterior) {
+          const from = rowOffset + i
+          const to = rowOffset + width - middle
+          lightWords?.fill(lightWords[from - 1] ?? 0, from, to)
+          maskWords?.fill(maskWords[from - 1] ?? 0, from, to)
+          bevelWords?.fill(bevelWords[from - 1] ?? 0, from, to)
+        }
+        i = width - middle - 1
         continue
       }
       const px = pxRow[i] ?? 0
@@ -272,26 +296,12 @@ function* safariLensMapSteps(input: GlassLensFieldInput): Generator<void, GlassL
 }
 
 export function bakeGlassLensSafariMapsRaw(input: GlassLensFieldInput): GlassLensSafariMaps {
-  const steps = safariLensMapSteps(input)
-  let step = steps.next()
-  while (!step.done) step = steps.next()
-  return step.value
+  return runStepsSync(safariLensMapSteps(input))
 }
 
-export async function bakeGlassLensSafariMapsRawCooperatively(
+export function bakeGlassLensSafariMapsRawCooperatively(
   input: GlassLensFieldInput,
   signal?: AbortSignal,
 ): Promise<GlassLensSafariMaps> {
-  const steps = safariLensMapSteps(input)
-  const scheduler = (globalThis as typeof globalThis & { scheduler?: { yield?: () => Promise<void> } }).scheduler
-  let started = performance.now()
-  while (true) {
-    signal?.throwIfAborted()
-    const step = steps.next()
-    if (step.done) return step.value
-    if (performance.now() - started < 4) continue
-    if (scheduler?.yield) await scheduler.yield()
-    else await new Promise<void>((resolve) => setTimeout(resolve, 0))
-    started = performance.now()
-  }
+  return runStepsCooperatively(safariLensMapSteps(input), signal)
 }

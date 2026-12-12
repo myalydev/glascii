@@ -23,7 +23,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -33,3 +33,11 @@ jobs:
 
       - name: Build library
         run: bun run build
+
+      - name: Check packed consumer entrypoints
+        run: bun run test:package
+
+      - name: Exercise browser rendering and React updates
+        run: |
+          bunx playwright install --with-deps chromium webkit firefox
+          bun run test:browser

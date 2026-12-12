@@ -7,7 +7,7 @@
 
 https://github.com/user-attachments/assets/f60f0782-4c5a-4dc0-bb83-0d0168bc385b
 
-Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filter>` and CSS `backdrop-filter`. Zero WebGL, zero runtime dependencies, `~23 KB` gzip.
+Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filter>` and CSS `backdrop-filter`. Zero WebGL, zero runtime dependencies, `~24 KB` gzip.
 
 [**Interactive Playground**](https://glascii.dev) · [**Live Benchmarks**](https://glascii.dev/compare) · [**Engineering Deep Dive**](https://glascii.dev/blog)
 
@@ -15,10 +15,10 @@ Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filt
 
 ## Highlights
 
-- **Zero WebGL, zero dependencies (`~23 KB` gzip)** — bends real HTML text, buttons, inputs, text selection, and video while scrolling smoothly, with no Three.js setup and no browser WebGL canvas limits.
-- **Smooth 60–120 fps performance** — responsive navbars, sheets, and cards resize fluidly without stuttering or re-baking heavy maps; changing `frost` or `saturation` is instant (`0 ms`), and optional Web Worker baking keeps busy pages off the main thread.
+- **Zero WebGL, zero dependencies (`~24 KB` gzip)** — bends real HTML text, buttons, inputs, text selection, and video while scrolling smoothly, with no Three.js setup and no browser WebGL canvas limits.
+- **Responsive controls** — reuse compatible slice maps, update tint without rebuilding the scene, and move optical baking to a shared worker for busy pages.
 - **Works in every modern browser** — full live-DOM refraction in Chrome, Edge, Arc, and Brave; real photo refraction in Safari, iOS, and Firefox with a `backdrop` image; and clean curved glass highlights over any DOM (never a broken flat grey box).
-- **No sideways shift on Mac screens** — naive SVG glass filters drift up to `9.7 px` off-center on Display-P3 displays; glascii stays locked at `0.0 px` drift.
+- **Wide-gamut color** — grey and alpha carry displacement separately to avoid RGB channel mixing on Display-P3 screens.
 - **Smooth prism edge refraction** — real curved optical bending and subtle rainbow fringes along glass rims, without harsh detached red/blue ghosts.
 
 ## Install
@@ -57,9 +57,24 @@ export function Navbar({ children }: { children: React.ReactNode }) {
 import { mountGlassLens } from 'glascii/core'
 
 const lens = mountGlassLens(element, { preset: 'prism', refraction: 0.9, dispersion: 0.7, sliceMaps: true })
-lens.update({ frost: 6 }) // updates CSS directly in 0 ms — no rebake
+lens.update({ frost: 6 }) // Keep existing geometry and maps.
+// Dispose when the component unmounts.
 lens.dispose()
 ```
+
+## Performance in an app
+
+- **Static cards** can use `variants: ['full']` to mount just the full-quality Chromium filter.
+- **Long feeds** can opt into `lazy: true` or `<Glass lazy>` in this source build. Keep the first screen eager. Offscreen items accept updates immediately and start once near the viewport. A fast jump can reach a lens before it is ready. Use `await lens.refresh()` to prepare a known destination. Scrolling away keeps the lens mounted, so virtualize very long lists and dispose removed rows.
+- **Dragging** can temporarily reduce work on native SVG and, in this source build, on inline image or scene backdrops. Keep the default Chromium variants. Call `lens.setMotion('lens')` to keep refraction and highlights without color separation, `'refraction'` for bending without highlights, or `'frost'` for blur alone. Restore full quality with `lens.setMotion(null)` on release, cancellation and lost pointer capture. React can control the same tiers through `motion`. With the CSS bevel overlay, any motion tier stretches the installed maps during a layout resize. Clear the tier on release or cancellation to bake the final dimensions. Call `refresh()` to force an intermediate update.
+- **Dispersion controls** can call `lens.update({ dispersion })` on the same handle. Native and image-backed SVG filters reuse the baked maps. Changing the number of color samples replaces the affected filter.
+- **Resizable bars and panels** benefit from `sliceMaps: true` with `splay: 0`. Reuse requires compatible pixel pitch, fixed corners and a stretchable run on each changed axis. A new size can require fresh maps, particularly at fractional densities. Image-backed SVG also needs to redraw its scene. The CSS overlay uses separate bevel maps. If your app needs exact bevels at every size, keep `motion` at `null`.
+- **Moving lenses** can use transforms without changing layout size. Call `lens.syncBackdrop()` once per animation frame while an inline backdrop moves relative to the lens, including on scroll. Avoid mounting a new lens for every pointer event.
+- **Web components and frames** should mount after the host enters its final document or shadow root. The source build keeps SVG definitions and overlay styles in that tree. Dispose and remount when moving the host to another tree.
+- **Repeated elements** share the default baker. The source build also shares a single resize observer per document. For many unique shapes, use one custom worker baker per app or view. Dispose each handle on unmount, then dispose the custom baker when its last consumer is gone.
+- **Updates** merge partial values in `handle.update()`. Removing a React prop resets it to its preset or default. Changing renderer, baker, identifier, URL strategy, slicing or SVG variants recreates the affected renderer. In auto mode a late image or scene can switch a fallback lens to inline SVG. Use `lensDisabled` to defer mounting until the image is available.
+
+Automatic updates report failures through `onBakeError` or the console. Use `await lens.refresh()` to retry explicitly. It rejects on failure and returns false for superseded work or an unmeasurable host.
 
 ## Presets & Browser Support
 
@@ -81,19 +96,19 @@ lens.dispose()
 | :--- | :--- | :--- | :--- | :--- |
 | WebGL contexts | `0` | 1 shared (per-element hits 16-context / 8 on iOS cap) | `0` | `0` |
 | Live DOM & scroll | Native compositor (Chromium) | Cannot read live DOM; needs rect polling | Live DOM (Chromium); heavy per-box bitmaps | Blur only |
-| Display-P3 drift | `0.0 px` | `0.0 px` (no live DOM) | Up to `9.7 px` horizontal shift | None |
-| Live resize | `0` rebakes (9-slice, `splay: 0`) | Polling / FBO realloc | Rebakes full SDF over Chromium IPC | None |
+| Displacement packing | Grey + alpha or separate opaque maps | Shader-defined | RGB channels | None |
+| Live resize | Reuses compatible analytical slices | Polling / FBO realloc | Full SDF bake | CSS layout |
 | Safari / iOS / Firefox | Inline-SVG (`backdrop`) or 0-DOM specular bevel | 8-context iOS cap | Ignored (flat grey) | Blur only |
 
 <details>
-<summary><strong>Props &amp; options reference (19 props)</strong></summary>
+<summary><strong>Props &amp; options reference</strong></summary>
 
 | Prop | Type | Default | Behavior |
 | :--- | :--- | :--- | :--- |
 | `preset` | `'clear' \| 'prism' \| 'frost'` | `undefined` | Base material preset; explicit props override individual fields |
 | `refraction` | `number` | `0.8` | `0..1` inward optical bend along the bevel |
 | `depth` | `number` | `20` | `1..100` refracting bevel width in CSS px |
-| `dispersion` | `number` | `0.5` | `0..1` chromatic spread (3 taps `< 1.5 px`, 5 taps `>= 1.5 px`) |
+| `dispersion` | `number` | `0.5` | `0..1` chromatic spread (one tap near zero, five above 1.5 px separation, otherwise three) |
 | `frost` | `number` | `4` | `0..100` pre-refraction CSS blur (`0.42 px` per unit) |
 | `lightAngle` | `number` | `-45` | `-180..180` specular rim light angle in degrees |
 | `lightIntensity` | `number` | `0.8` | `0..1` brightness of the additive 1 px specular rim |
@@ -101,11 +116,21 @@ lens.dispose()
 | `radius` | `number \| CornerRadii` | CSS `border-radius` | Uniform px, `999` for pills, or per-corner radii |
 | `cornerShape` | `'round' \| 'squircle' \| 'bevel'` | `'round'` | Circular arc, continuous superellipse, or chamfer |
 | `ellipse` | `boolean` | `false` | Inscribed ellipse SDF for circles and pills |
-| `sliceMaps` | `boolean` | `false` | Analytical 9-slice corner atlas for zero-rebake live resize |
-| `saturation` | `number` | `1` | CSS backdrop saturation multiplier |
+| `lazy` | `boolean` | `false` | Source build. Start once within 256 CSS px of the viewport. Falls back to eager mounting without `IntersectionObserver` |
+| `sliceMaps` | `boolean` | `false` | Reuse eligible SVG atlases when size changes preserve the sampling grid |
+| `saturation` | `number` | `1` | Saturation multiplier for native CSS and inline SVG backdrops |
 | `tint` | `string \| null` | preset tint | Surface tint color (`null` disables tinting) |
 | `backdrop` | `HTMLImageElement \| null` | `undefined` | Enables inline-SVG refraction in Safari & Firefox |
-| `motion` | `'lens' \| 'refraction' \| 'frost' \| null` | `null` | Temporary quality tier during high-frequency drag gestures |
+| `motion` | `'lens' \| 'refraction' \| 'frost' \| null` | `null` | Gesture tier. The source build also reduces inline SVG work and defers CSS overlay resizing |
+| `variants` | `GlassLensFilterVariant[]` | all four | Prebuilt Chromium motion tiers |
+| `density` | `number` | device scale clamped to 1–2 | Map samples per CSS pixel. Large values increase pixel count quadratically |
+| `orientation` | `GlassLensOrientation` | no transform | Local rotation in degrees and mirror flag |
+| `innerShadows` | `GlassLensInnerShadow[]` | none | Inset light and shade for SVG paths |
+| `backdropScene` | `GlassLensBackdropScene` | none | Render and synchronize procedural SVG content |
+| `backdropOverlay` | `GlassLensBackdropOverlay` | none | Overlay image and optional bounds |
+| `mapUrls` | `'object' \| 'data'` | `'object'` | Use data URLs when required by the host |
+| `filterId` | `string` | generated | React filter prefix. Imperative callers use `id` |
+| `onBakeError` | `(error: unknown) => void` | console | Handle failures in automatic updates |
 | `baker` | `GlassLensBaker` | shared singleton | Custom baker, including off-main-thread Web Worker bakers |
 | `as` | `keyof HTMLElementTagNameMap` | `'div'` | React only. Polymorphic host HTML tag |
 | `lensDisabled` | `boolean` | `false` | React only. Disables lens mounting without shadowing native `disabled` |
@@ -118,21 +143,29 @@ lens.dispose()
 | Import path | Exports | React required |
 | :--- | :--- | :--- |
 | `glascii` | `<Glass>`, `mountGlassLens`, `GLASS_PRESETS`, param normalizers | Yes (`>= 18`) |
+| `glascii/mount` | Mount and baker APIs with a lazy page fallback | No |
+| `glascii/worker` | `serveGlassLensBakes` and worker types without DOM declarations | No |
 | `glascii/core` | `mountGlassLens`, `GLASS_PRESETS`, `GlassLensFilter`, `createGlassLensBaker`, `serveGlassLensBakes` | No |
 | `glascii/react` | `<Glass>` polymorphic React component | Yes (`>= 18`) |
-| `glascii/params` | `GLASS_DEFAULTS`, `normalizeGlassParams`, `parseGlassParams` (`~0.66 KB` gzip) | No |
+| `glascii/params` | `GLASS_DEFAULTS`, `normalizeGlassParams`, `parseGlassParams` (`~0.68 KB` gzip) | No |
+
+The two narrow entries below are available in this source build. When using npm 0.1.2, both functions are under `glascii/core` and its types require DOM libraries. A split ESM build can keep page baking out of the initial bundle when the worker succeeds. The worker itself is a separate download.
 
 ```ts
 // glass.worker.ts
-import { serveGlassLensBakes } from 'glascii/core'
+import { serveGlassLensBakes } from 'glascii/worker'
 serveGlassLensBakes(self)
 
 // app.ts
-import { createGlassLensBaker, mountGlassLens } from 'glascii/core'
+import { createGlassLensBaker, mountGlassLens } from 'glascii/mount'
 const baker = createGlassLensBaker({
   workerFactory: () => new Worker(new URL('./glass.worker.ts', import.meta.url), { type: 'module' }),
 })
-mountGlassLens(element, { preset: 'clear', sliceMaps: true, baker })
+const lens = mountGlassLens(element, { preset: 'clear', sliceMaps: true, baker })
+
+// At view teardown, after all lenses sharing this baker are done
+lens.dispose()
+baker.dispose()
 ```
 
 </details>
@@ -143,7 +176,7 @@ mountGlassLens(element, { preset: 'clear', sliceMaps: true, baker })
 - **Does glascii need WebGL or Three.js?** No — `0` WebGL contexts and `0` runtime dependencies, using SVG `<filter>` and CSS `backdrop-filter`.
 - **Does it work with Next.js App Router & SSR?** Yes. `glascii` and `glascii/react` ship `'use client'`; SSR outputs the plain host element and mounts the lens after hydration.
 - **Can I use it with Vue, Svelte, Solid, Astro, or vanilla JS?** Yes — import `mountGlassLens` from `glascii/core` (zero React import).
-- **How does it handle Display-P3 monitors?** X is encoded in achromatic grey (`R=G=B`) and Y in alpha (`127..255`), so Chromium's sRGB-to-P3 matrix produces `0.0 px` drift instead of up to `9.7 px`.
+- **How does it handle Display-P3 monitors?** Grey and alpha keep the displacement axes separate during color conversion. Sliced maps use two opaque grey images.
 
 </details>
 

@@ -59,21 +59,20 @@ async function encodeMap(rgba: Uint8ClampedArray<ArrayBuffer>, width: number, he
   }
   if (typeof document === 'undefined') throw new Error('glass lens: OffscreenCanvas 2D unavailable')
   const canvas = Object.assign(document.createElement('canvas'), { width, height })
-  const context = canvas.getContext('2d', { willReadFrequently: true })
-  if (!context) {
+  try {
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    if (!context) throw new Error('glass lens: 2D canvas unavailable')
+    context.putImageData(new ImageData(rgba, width, height), 0, 0)
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((blob) => {
+        if (blob) resolve(blob)
+        else reject(new Error('glass lens: PNG encode failed'))
+      }, 'image/png')
+    })
+  } finally {
     canvas.width = 0
     canvas.height = 0
-    throw new Error('glass lens: 2D canvas unavailable')
   }
-  context.putImageData(new ImageData(rgba, width, height), 0, 0)
-  return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      canvas.width = 0
-      canvas.height = 0
-      if (blob) resolve(blob)
-      else reject(new Error('glass lens: PNG encode failed'))
-    }, 'image/png')
-  })
 }
 
 async function encodeList(
@@ -84,29 +83,22 @@ async function encodeList(
 ): Promise<Array<Blob | null>> {
   const encode = (rgba: Uint8ClampedArray<ArrayBuffer> | null) => (rgba ? encodeMap(rgba, width, height) : null)
   if (!page) return Promise.all(sources.map(encode))
+  // Yield after the CPU work, then await each asynchronous PNG encode. One
+  // backing store at a time bounds memory without a timer per channel.
+  page.signal?.throwIfAborted()
+  await new Promise<void>((resolve) => setTimeout(resolve, 0))
   const encoded: Array<Blob | null> = []
   for (const source of sources) {
-    if (!source) {
-      encoded.push(null)
-      continue
-    }
     page.signal?.throwIfAborted()
-    await new Promise<void>((resolve) => setTimeout(resolve, 0))
-    page.signal?.throwIfAborted()
-    encoded.push(await encodeMap(source, width, height))
+    encoded.push(await encode(source))
   }
   return encoded
 }
 
 export async function bakeGlassLensImages(input: GlassLensFieldInput, slice = false): Promise<GlassLensBakedImages> {
   const analytical = slice ? analyticalGlassLensSlicePlan(input) : null
-  if (analytical) {
-    const raw = bakeGlassLensMapsRaw(input, analytical.axes)
-    const { displacement, displacementY } = splitGlassLensOpaqueXY(raw.displacement)
-    return await encodeSvgMaps({ ...raw, displacement, displacementY }, analytical.slices)
-  }
-  const raw = bakeGlassLensMapsRaw(input)
-  return await finalizeRawAndEncode(raw, input, slice)
+  const raw = bakeGlassLensMapsRaw(input, analytical?.axes)
+  return await finalizeRawAndEncode(raw, input, slice, analytical?.slices)
 }
 
 export async function bakeGlassLensImagesOnPage(
@@ -115,15 +107,9 @@ export async function bakeGlassLensImagesOnPage(
   slice = false,
 ): Promise<GlassLensBakedImages> {
   const analytical = slice ? analyticalGlassLensSlicePlan(input) : null
-  if (analytical) {
-    const raw = await bakeGlassLensMapsRawCooperatively(input, signal, analytical.axes)
-    signal?.throwIfAborted()
-    const { displacement, displacementY } = splitGlassLensOpaqueXY(raw.displacement)
-    return encodeSvgMaps({ ...raw, displacement, displacementY }, analytical.slices, { signal })
-  }
-  const raw = await bakeGlassLensMapsRawCooperatively(input, signal)
+  const raw = await bakeGlassLensMapsRawCooperatively(input, signal, analytical?.axes)
   signal?.throwIfAborted()
-  return finalizeRawAndEncode(raw, input, slice, { signal })
+  return finalizeRawAndEncode(raw, input, slice, analytical?.slices, { signal })
 }
 
 export async function bakeGlassLensSafariImages(input: GlassLensFieldInput): Promise<GlassLensSafariBakedImages> {
@@ -140,16 +126,20 @@ export async function bakeGlassLensSafariImagesOnPage(
   return encodeSafariMaps(packed, { signal })
 }
 
-async function finalizeRawAndEncode(
+function finalizeRawAndEncode(
   raw: GlassLensMaps,
   input: Pick<GlassLensFieldInput, 'width' | 'height'>,
   slice: boolean,
+  atlas: GlassLensSlices | undefined,
   page?: { signal?: AbortSignal },
 ): Promise<GlassLensBakedImages> {
+  if (atlas) {
+    return encodeSvgMaps({ ...raw, ...splitGlassLensOpaqueXY(raw.displacement) }, atlas, page)
+  }
   const sliced = slice ? sliceGlassLensMaps(raw, input.width, input.height) : null
-  if (sliced) return await encodeSvgMaps(sliced.maps, sliced.slices, page)
+  if (sliced) return encodeSvgMaps(sliced.maps, sliced.slices, page)
   packGlassLensGreyAlphaInPlace(raw.displacement)
-  return await encodeSvgMaps(raw, undefined, page)
+  return encodeSvgMaps(raw, undefined, page)
 }
 
 async function encodeSvgMaps(

@@ -3,7 +3,8 @@
 import { GLASS_BEVEL_PX } from '../params.js'
 import type { GlassLensCorners } from './glassLensGeometry.js'
 import type { GlassLensFilter } from './glassLensFilterHost.js'
-import { glassLensSlicePieces, type GlassLensSlices } from './glassLensSlices.js'
+import { glassLensSlicePieces } from './pieces.js'
+import type { GlassLensSlices } from './glassLensSlices.js'
 
 interface CachedSliceTarget {
   readonly image: Element

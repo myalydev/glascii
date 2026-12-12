@@ -107,7 +107,7 @@ Every generated `.html` file MUST wrap a native-pixel **Artboard** inside a quie
    - Lay out the artboard at its exact native pixel size (`1080×1920` for `9:16`, `1080×1350` for `4:5`, `1080×1080` for `1:1`, `1920×1080` for `16:9`) and fit it to the browser viewport using `transform: scale(var(--fit))` on the artboard wrapper (keeps optical refraction geometrically exact at any window size). Dispose and remount the lens whenever switching aspect ratios.
 2. **Direct On-Canvas Editing**:
    - Click any headline or caption directly on the artboard (`contenteditable="true"`, `spellcheck="false"`) to rewrite copy live.
-   - Drag any glass lens directly on the artboard (`pointerdown`/`pointermove` via `translate3d`, clamped inside artboard bounds); drag its subtle corner handle to resize (`sliceMaps: true`, `splay: 0` handles gesture resizing with 0 rebakes).
+   - Drag any glass lens directly on the artboard (`pointerdown`/`pointermove` via `translate3d`, clamped inside artboard bounds); drag its subtle corner handle to resize (`sliceMaps: true`, `splay: 0` allows map reuse on compatible resizes).
    - **Drop or pick local photo/video**: support both drag-and-drop onto the stage and a **"Media"** button (`<input type="file" accept="image/*,video/*">`) loaded locally via `URL.createObjectURL` — no server uploads; user media stays strictly local (only the initial CDN script and Google Fonts load from the network).
 3. **Plain-Language Look Controls**:
    - 3 presets: **Clear**, **Prism**, **Frost**.
@@ -123,10 +123,10 @@ Every generated `.html` file MUST wrap a native-pixel **Artboard** inside a quie
 
 ## 6. Optical & Performance Engineering Rules (Under the Hood)
 
-Follow these strictly so motion stays locked at 60–120 fps with crisp optics:
+Profile on the target device and use these techniques to reduce work during motion.
 
-1. **Per-frame animation uses `transform: translate3d(...) scale(...)` ONLY.** Never animate `left`, `top`, `width`, or `height` inside `requestAnimationFrame` — `glascii` measures untransformed layout geometry so `translate3d` sweeps run at `0 ms` map rebake cost. (Interactive pointer corner-resizing of the lens box is fine when `sliceMaps: true` and `splay: 0`.)
-2. **Always set `sliceMaps: true` and `splay: 0`** on large or resizable lenses so Chromium uses analytical 9-slice compression (`0` rebakes on resize).
+1. **Per-frame animation uses `transform: translate3d(...) scale(...)` ONLY.** Never animate `left`, `top`, `width`, or `height` inside `requestAnimationFrame` — `glascii` measures untransformed layout geometry so `translate3d` sweeps run without changing map geometry. (Interactive pointer corner-resizing of the lens box is fine when `sliceMaps: true` and `splay: 0`.)
+2. **Always set `sliceMaps: true` and `splay: 0`** on large or resizable lenses so Chromium uses analytical 9-slice compression on compatible resizes.
 3. **Never break the Backdrop Root.** Ensure NO ancestor between the artboard background/typography and the glass lens sets `opacity < 1`, `filter`, `mask-image`, `clip-path`, `mix-blend-mode`, `backdrop-filter`, or `isolation: isolate` (animate `transform` / `visibility` instead of parent `opacity` wrappers).
 4. **Unify lighting across every lens.** Explicitly override `lightAngle: -42` on every lens (the `clear` and `frost` presets default to `-45`) so all specular rims feel physically lit by one studio key light.
 5. **Tune glass thickness for high-resolution artboards.** Because artboards run at poster/video scale (`1080px`+), use slightly deeper bevels than small UI buttons:

@@ -1,6 +1,7 @@
 // Pure refractive lens field evaluator: displacement, rim light, and shade maps.
 
 import { GLASS_BEVEL_PX, type GlassParams } from '../params.js'
+import { NO_RUNS, runStepsCooperatively, runStepsSync, straightEdgeRuns } from './mapSteps.js'
 import { resolveCssCornerRadii } from './cornerRadii.js'
 import {
   clamp01,
@@ -108,8 +109,9 @@ function* lensMapStepsRaw(
   }
 
   // Interior span strictly deeper than flatBelow and clear of corners; skipped on full-grid bakes.
+  const verticalMargin = depth + bevel + 1 / safeDensity
   const bandMargin = Math.max(maxCorner, depth + bevel) + 1 / safeDensity
-  const skipFullSpan = !axes && !ellipse && hx > bandMargin && hy > bandMargin
+  const skipFullSpan = !axes && !ellipse && hx > bandMargin && hy > verticalMargin
   const skipStartX = skipFullSpan ? Math.ceil(bandMargin * safeDensity) : width
   const skipEndX = skipFullSpan ? fullWidth - Math.ceil(bandMargin * safeDensity) : 0
   const hasSkipRange = skipFullSpan && skipEndX > skipStartX
@@ -130,6 +132,9 @@ function* lensMapStepsRaw(
   const ramp2Start = -depth
   const ramp2Span = Math.max(1e-5, -bevel + 1e-4 - ramp2Start)
 
+  const { x: repeatX, y: repeatY } = axes || ellipse || hasSplay
+    ? NO_RUNS
+    : straightEdgeRuns(width, height, corners, reach + bevel, safeDensity)
   const pxRow = new Float64Array(width)
   if (axes) {
     const xs = axes.xs
@@ -147,11 +152,25 @@ function* lensMapStepsRaw(
   for (let j = 0; j < height; j += 1) {
     const srcY = axes ? (axes.ys[j] ?? 0) : j
     const py = (srcY + 0.5) / safeDensity - hy
-    const rowInInterior = hasSkipRange && Math.abs(py) < hy - bandMargin
+    const rowInInterior = hasSkipRange && Math.abs(py) < hy - verticalMargin
     const rowOffset = j * width
+    if (j >= repeatY && j < height - repeatY) {
+      const previous = rowOffset - width
+      displacementWords.copyWithin(rowOffset, previous, rowOffset)
+      rimLightField?.copyWithin(rowOffset, previous, rowOffset)
+      yield
+      continue
+    }
+    const middle = rowInInterior ? skipStartX : repeatX
     for (let i = 0; i < width; i += 1) {
-      if (rowInInterior && i === skipStartX) {
-        i = skipEndX - 1
+      if (i === middle) {
+        if (!rowInInterior) {
+          const from = rowOffset + i
+          const to = rowOffset + width - middle
+          displacementWords.fill(displacementWords[from - 1] ?? 0, from, to)
+          rimLightField?.fill(rimLightField[from - 1] ?? 0, from, to)
+        }
+        i = width - middle - 1
         continue
       }
       const px = pxRow[i] ?? 0
@@ -229,11 +248,23 @@ function* lensMapStepsRaw(
   if (lightField && (lightMax > 0 || shadeMax > 0)) {
     for (let j = 0; j < height; j += 1) {
       if ((j & 15) === 0) yield
-      const rowInInterior = hasSkipRange && Math.abs((j + 0.5) / safeDensity - hy) < hy - bandMargin
+      const rowInInterior = hasSkipRange && Math.abs((j + 0.5) / safeDensity - hy) < hy - verticalMargin
       const rowOffset = j * width
+      if (j >= repeatY && j < height - repeatY) {
+        lightWords.copyWithin(rowOffset, rowOffset - width, rowOffset)
+        shadeWords.copyWithin(rowOffset, rowOffset - width, rowOffset)
+        continue
+      }
+      const middle = rowInInterior ? skipStartX : repeatX
       for (let i = 0; i < width; i += 1) {
-        if (rowInInterior && i === skipStartX) {
-          i = skipEndX - 1
+        if (i === middle) {
+          if (!rowInInterior) {
+            const from = rowOffset + i
+            const to = rowOffset + width - middle
+            lightWords.fill(lightWords[from - 1] ?? DARK_WORD, from, to)
+            shadeWords.fill(shadeWords[from - 1] ?? WHITE_WORD, from, to)
+          }
+          i = width - middle - 1
           continue
         }
         const value = lightField[rowOffset + i] ?? 0
@@ -254,26 +285,6 @@ function* lensMapStepsRaw(
     }
   }
   return { width, height, displacement, light, shade, maxOffset, lightMax, shadeMax, shadowShade: false }
-}
-
-function runStepsSync<T>(steps: Generator<void, T>): T {
-  let step = steps.next()
-  while (!step.done) step = steps.next()
-  return step.value
-}
-
-async function runStepsCooperatively<T>(steps: Generator<void, T>, signal?: AbortSignal): Promise<T> {
-  const scheduler = (globalThis as typeof globalThis & { scheduler?: { yield?: () => Promise<void> } }).scheduler
-  let started = performance.now()
-  while (true) {
-    signal?.throwIfAborted()
-    const step = steps.next()
-    if (step.done) return step.value
-    if (performance.now() - started < 4) continue
-    if (scheduler?.yield) await scheduler.yield()
-    else await new Promise<void>((resolve) => setTimeout(resolve, 0))
-    started = performance.now()
-  }
 }
 
 export function bakeGlassLensMapsRaw(input: GlassLensFieldInput, axes?: GlassLensSampleAxes): GlassLensMaps {

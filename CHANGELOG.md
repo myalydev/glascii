@@ -2,6 +2,19 @@
 
 All notable changes to `glascii` are documented in this file.
 
+## Unreleased
+
+- Reduced map generation work on uniform straight edges and removed redundant timers between page PNG encodes.
+- Shared resize observation per document. SVG definitions and CSS overlay rules now follow the lens into web components and same-origin frames at mount.
+- During an explicit motion tier, CSS overlays keep the installed maps through a resize and request the final size when the tier clears.
+- Added opt-in `lazy` mounting for long lists in React and imperative integrations. `refresh()` starts a waiting lens immediately.
+- Extended motion tiers to inline SVG backdrops. Dispersion updates reuse native and image-backed SVG filters when the sample count stays the same.
+- Decoupled cached results from outstanding bakes so a busy worker can no longer delay an unrelated cache hit.
+- Added `glascii/mount` for lightweight browser integrations, `glascii/worker` for strict worker projects and `onBakeError` for automatic updates.
+- Fixed stale asynchronous replacements, retry behavior, tint and pseudo-element ownership, React prop resets, and lighting and shadow invalidation.
+- Preserved sampling geometry on fractional resize, enabled compatible one-axis reuse and reduced redundant map generation, stylesheet updates and SVG reconstruction.
+- Auto mode now follows backdrop availability. Changing renderer configuration updates the existing handle and reinstalls the renderer when necessary.
+
 ## [0.1.2] - 2026-12-08
 
 ### Fixed

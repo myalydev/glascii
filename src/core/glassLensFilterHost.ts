@@ -4,13 +4,17 @@ import type { GlassParams } from '../params.js'
 import type { GlassLensBaker } from './glassLensBakeQueue.js'
 import type { GlassLensCornerShape, GlassLensCorners, GlassLensOrientation } from './glassLensGeometry.js'
 import {
-  acquireGlassLensMap,
-  type GlassLensMapLease,
+  LensMapSet,
   type GlassLensMapUrls,
 } from './glassLensMapCache.js'
 import type { GlassLensInnerShadow } from './glassLensShadowBake.js'
 import type { GlassLensSlices } from './glassLensSlices.js'
-import { glassLensFilterVariantMarkup, type GlassLensMotionTier } from './glassLensSvg.js'
+import {
+  glassLensFilterVariantMarkup,
+  patchDispersion,
+  type GlassLensFilterInput as SvgInput,
+  type GlassLensMotionTier,
+} from './glassLensSvg.js'
 
 export { supportsGlassLensBackdrop } from './glassLensMapCache.js'
 
@@ -37,13 +41,27 @@ export interface GlassLensFilterOptions {
   mapUrls: GlassLensMapUrls
   sliceMaps?: boolean
   variants?: readonly GlassLensFilterVariant[]
+  root?: Document | ShadowRoot
 }
 
 let nextSlot = 1
 
-function lensDefs(): SVGDefsElement {
-  const existing = document.getElementById(HOST_ID)
-  if (existing instanceof SVGDefsElement) return existing
+function parseFilter(
+  input: SvgInput,
+  variant: GlassLensFilterVariant,
+  id: string,
+  template = document.createElementNS(SVG_NS, 'svg'),
+): SVGFilterElement {
+  template.innerHTML = glassLensFilterVariantMarkup(input, variant)
+  const element = template.firstElementChild
+  if (!(element instanceof SVGFilterElement)) throw new Error('glass lens: filter markup did not parse')
+  element.id = id
+  return element
+}
+
+function lensDefs(root: Document | ShadowRoot = document): SVGDefsElement {
+  const existing = root.querySelector<SVGDefsElement>(`svg[data-glascii-internal] > defs#${HOST_ID}`)
+  if (existing) return existing
   const svg = document.createElementNS(SVG_NS, 'svg')
   svg.setAttribute('width', '0')
   svg.setAttribute('height', '0')
@@ -58,7 +76,8 @@ function lensDefs(): SVGDefsElement {
   const defs = document.createElementNS(SVG_NS, 'defs')
   defs.id = HOST_ID
   svg.appendChild(defs)
-  ;(document.body ?? document.documentElement).appendChild(svg)
+  const container = 'host' in root ? root : root.body ?? root.documentElement
+  container.appendChild(svg)
   return defs
 }
 
@@ -66,11 +85,11 @@ export class GlassLensFilter {
   readonly id: string
   private readonly options: GlassLensFilterOptions
   private generation = 0
-  private leases: GlassLensMapLease[] = []
-  private pending = new Set<GlassLensMapLease[]>()
+  private readonly maps = new LensMapSet()
   private readonly slot: string
   private readonly mountedVariants: readonly GlassLensFilterVariant[]
   private elements: Partial<Record<GlassLensFilterVariant, SVGFilterElement>> | null = null
+  private svgInput: SvgInput | null = null
   private tier: GlassLensMotionTier | null = null
   private slices: GlassLensSlices | null = null
   private bakedBox: { width: number; height: number } | null = null
@@ -88,7 +107,7 @@ export class GlassLensFilter {
   async update(input: GlassLensFilterInput): Promise<boolean> {
     if (this.disposed) return false
     const generation = ++this.generation
-    this.releasePending()
+    this.maps.cancel()
     const maps = await this.options.baker.bake(this.slot, {
       width: input.width,
       height: input.height,
@@ -101,88 +120,54 @@ export class GlassLensFilter {
       density: input.density,
     }, { slice: this.options.sliceMaps === true })
     if (!maps || this.disposed || generation !== this.generation) return false
-    const kind = this.options.mapUrls
-    const displacementLease = acquireGlassLensMap(maps.displacement, kind)
-    const displacementYLease = maps.displacementY ? acquireGlassLensMap(maps.displacementY, kind) : null
-    const lightLease = maps.light ? acquireGlassLensMap(maps.light, kind) : null
-    const shadeLease = maps.shade ? acquireGlassLensMap(maps.shade, kind) : null
-    const fresh: GlassLensMapLease[] = [displacementLease]
-    if (displacementYLease) fresh.push(displacementYLease)
-    if (lightLease) fresh.push(lightLease)
-    if (shadeLease) fresh.push(shadeLease)
-    this.pending.add(fresh)
-    let displacementHref: string
-    let displacementYHref: string | null
-    let lightHref: string | null
-    let shadeHref: string | null
-    try {
-      ;[displacementHref, displacementYHref, lightHref, shadeHref] = await Promise.all([
-        displacementLease.url,
-        displacementYLease ? displacementYLease.url : null,
-        lightLease ? lightLease.url : null,
-        shadeLease ? shadeLease.url : null,
-      ])
-    } catch (error) {
-      for (const lease of fresh) lease.release()
-      if (this.disposed || generation !== this.generation) return false
-      throw error
-    } finally {
-      this.pending.delete(fresh)
-    }
-    if (this.disposed || generation !== this.generation) {
-      for (const lease of fresh) lease.release()
-      return false
-    }
-    const svgInput = {
-      id: this.id,
-      x: 0,
-      y: 0,
-      width: input.width,
-      height: input.height,
-      displacementHref,
-      ...(displacementYHref ? { displacementYHref } : {}),
-      ...(maps.slices ? { slices: maps.slices } : {}),
-      lightHref,
-      shadeHref,
-      maxOffset: maps.maxOffset,
-      lightMax: maps.lightMax,
-      shadeMax: maps.shadeMax,
-      shadowShade: maps.shadowShade,
-      dispersion: input.lens.dispersion,
-      // Frost stays in CSS backdrop-filter blur() so edges mirror instead of ringing dark.
-      frost: 0,
-      margin: 0,
-    }
-    const active = this.resolveMountedVariant(this.tier)
-    const elements: Partial<Record<GlassLensFilterVariant, SVGFilterElement>> = {}
-    const template = document.createElementNS(SVG_NS, 'svg')
-    for (const variant of this.mountedVariants) {
-      template.innerHTML = glassLensFilterVariantMarkup(svgInput, variant)
-      const element = template.firstElementChild
-      if (!(element instanceof SVGFilterElement)) {
-        for (const lease of fresh) lease.release()
-        throw new Error('glass lens: filter markup did not parse')
-      }
-      element.id = variant === active ? this.id : this.variantId(variant)
-      elements[variant] = element
-    }
-    const defs = lensDefs()
-    const previous = this.elements
-    // Replace in place so `this.id` never briefly dangles.
-    for (const variant of this.mountedVariants) {
-      const next = elements[variant]
-      if (!next) continue
-      const anchor = previous?.[variant]
-      if (anchor?.isConnected) anchor.replaceWith(next)
-      else defs.appendChild(next)
-    }
-    this.elements = elements
-    this.slices = maps.slices ?? null
-    this.bakedBox = { width: input.width, height: input.height }
-    const stale = this.leases
-    this.leases = fresh
-    for (const lease of stale) lease.release()
-    return true
+    return this.maps.replace(
+      this.options.mapUrls,
+      [maps.displacement, maps.displacementY, maps.light, maps.shade],
+      ([displacementHref, displacementYHref, lightHref, shadeHref]) => {
+        const svgInput = {
+          // Assign the current variant id directly on the parsed element.
+          id: '',
+          x: 0,
+          y: 0,
+          width: input.width,
+          height: input.height,
+          displacementHref,
+          ...(displacementYHref ? { displacementYHref } : {}),
+          ...(maps.slices ? { slices: maps.slices } : {}),
+          lightHref,
+          shadeHref,
+          maxOffset: maps.maxOffset,
+          lightMax: maps.lightMax,
+          shadeMax: maps.shadeMax,
+          shadowShade: maps.shadowShade,
+          dispersion: input.lens.dispersion,
+          // Frost stays in CSS backdrop-filter blur() so edges mirror instead of ringing dark.
+          frost: 0,
+          margin: 0,
+        }
+        const active = this.resolveMountedVariant(this.tier)
+        const elements: Partial<Record<GlassLensFilterVariant, SVGFilterElement>> = {}
+        const template = document.createElementNS(SVG_NS, 'svg')
+        for (const variant of this.mountedVariants) {
+          const id = variant === active ? this.id : this.variantId(variant)
+          elements[variant] = parseFilter(svgInput, variant, id, template)
+        }
+        const defs = lensDefs(this.options.root)
+        const previous = this.elements
+        // Replace in place so `this.id` never briefly dangles.
+        for (const variant of this.mountedVariants) {
+          const next = elements[variant]
+          if (!next) continue
+          const anchor = previous?.[variant]
+          if (anchor?.parentNode === defs) anchor.replaceWith(next)
+          else defs.appendChild(next)
+        }
+        this.svgInput = svgInput
+        this.elements = elements
+        this.slices = maps.slices ?? null
+        this.bakedBox = { width: input.width, height: input.height }
+      },
+    )
   }
 
   private resolveMountedVariant(tier: GlassLensMotionTier | null): GlassLensFilterVariant {
@@ -203,6 +188,20 @@ export class GlassLensFilter {
     return this.bakedBox
   }
 
+  /** Only the full filter uses dispersion. Rebuild it only when the tap count changes. */
+  setOptics({ dispersion }: Pick<GlassParams, 'dispersion'>, width: number, height: number): void {
+    const input = this.svgInput
+    const elements = this.elements
+    const full = elements?.full
+    if (!input || !elements || !full || input.dispersion === dispersion) return
+    if (!patchDispersion(full, input.maxOffset, dispersion)) {
+      const element = parseFilter({ ...input, width, height, dispersion }, 'full', full.id)
+      full.replaceWith(element)
+      elements.full = element
+    }
+    input.dispersion = dispersion
+  }
+
   setMotion(tier: GlassLensMotionTier | null): void {
     if (tier === this.tier) return
     const from = this.resolveMountedVariant(this.tier)
@@ -221,28 +220,26 @@ export class GlassLensFilter {
     return `${this.id}--${variant}`
   }
 
-  private releasePending(): void {
-    for (const leases of this.pending) {
-      for (const lease of leases) lease.release()
-    }
-    this.pending.clear()
-  }
-
   cancelPendingUpdate(): void {
     this.generation += 1
     this.options.baker.cancel(this.slot)
-    this.releasePending()
+    this.maps.cancel()
   }
 
   dispose(): void {
     if (this.disposed) return
     this.cancelPendingUpdate()
     this.disposed = true
+    const defs = this.getActiveElement()?.parentNode
     for (const element of Object.values(this.elements ?? {})) element.remove()
+    const container = defs?.parentElement
+    if (defs && !defs.childElementCount && container?.hasAttribute('data-glascii-internal')) {
+      container.remove()
+    }
     this.elements = null
     this.slices = null
+    this.svgInput = null
     this.bakedBox = null
-    for (const lease of this.leases) lease.release()
-    this.leases = []
+    this.maps.dispose()
   }
 }

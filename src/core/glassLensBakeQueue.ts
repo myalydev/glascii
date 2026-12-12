@@ -7,6 +7,8 @@ import type {
 import type { GlassLensBakeRequest, GlassLensBakeResponse } from './glassLensBakeProtocol.js'
 import type { GlassLensFieldInput } from './glassLensField.js'
 
+import { opticalKey } from './mapKey.js'
+
 const CANVAS_UNAVAILABLE_RE = /OffscreenCanvas|2D canvas unavailable/i
 
 export interface GlassLensBakeWorkerLike {
@@ -48,22 +50,8 @@ const CACHE_BYTES = 16 * 1024 * 1024
 const CACHE_ENTRIES = 64
 const CACHE_DELIVERIES_PER_TASK = 4
 
-// Quantize sub-pixel layout jitter (0.25 px) so identical cards share cached bakes.
-const quantizeSize = (value: number) => Math.round(value * 4) / 4
-
 function signature(kind: 'svg' | 'safari', input: GlassLensFieldInput, slice: boolean): string {
-  const { params: p, corners: c, orientation: o } = input
-  return JSON.stringify([
-    kind,
-    slice,
-    quantizeSize(input.width), quantizeSize(input.height), Number(input.density.toFixed(4)),
-    quantizeSize(c.topLeft), quantizeSize(c.topRight), quantizeSize(c.bottomRight), quantizeSize(c.bottomLeft),
-    input.cornerShape ?? 'round', input.ellipse === true, Number((o?.rotation ?? 0).toFixed(3)), o?.mirrored ?? false,
-    // Frost is CSS blur; dispersion affects pixel maps only in Safari's bevel caustic.
-    p.lightAngle, p.lightIntensity, p.refraction, p.depth, p.splay,
-    kind === 'safari' ? p.dispersion : 0,
-    input.innerShadows ?? [],
-  ])
+  return `${kind}/${slice}/${input.width}/${input.height}/${opticalKey(input, input.params, kind === 'safari')}`
 }
 
 function payloadBytes(payload: BakedPayload): number {
@@ -114,6 +102,9 @@ export function createGlassLensBaker(
     })
   const deadlineMs = options.deadlineMs ?? BAKE_DEADLINE_MS
   const pending = new Map<string, Pending>()
+  // Hits should not wait for the current PNG encode. Conversely, throttling
+  // their DOM installations must not idle a free worker.
+  const cached = new Map<string, Pending>()
   const cache = new Map<string, { payload: BakedPayload; bytes: number }>()
   let cacheBytes = 0
   let inFlight: InFlight | null = null
@@ -156,7 +147,7 @@ export function createGlassLensBaker(
     const entry = inFlight
     inFlight = null
     clearDeadline()
-    if (payload) remember(entry, payload)
+    if (payload && !entry.cancelled) remember(entry, payload)
     if (!entry.cancelled) {
       if (error !== undefined) entry.reject(error)
       else entry.resolve(payload)
@@ -226,6 +217,7 @@ export function createGlassLensBaker(
         }
         return
       }
+      if (!inFlight || response.key !== inFlight.key) return
       if (response.type === 'baked') settle(response.key, { kind: 'svg', images: response.images })
       else if (response.type === 'baked-safari') settle(response.key, { kind: 'safari', images: response.images })
       else if (CANVAS_UNAVAILABLE_RE.test(response.message)) retireWorker(target)
@@ -245,6 +237,12 @@ export function createGlassLensBaker(
       if (frame !== null) cancelAnimationFrame(frame)
       delivery = null
       delivered = 0
+      for (const [slot, entry] of cached) {
+        cached.delete(slot)
+        // An entry may have been evicted since we yielded.
+        if (!serveCached(slot, entry)) pending.set(slot, entry)
+        if (delivery) break
+      }
       pump()
     }
     const frames = typeof requestAnimationFrame === 'function' && typeof cancelAnimationFrame === 'function'
@@ -257,29 +255,26 @@ export function createGlassLensBaker(
     }
   }
 
-  function pump(): void {
-    if (inFlight || disposed || delivery !== null) return
-    if (delivered >= CACHE_DELIVERIES_PER_TASK) {
-      scheduleDelivery()
-      return
+  function serveCached(slot: string, entry: Pending): boolean {
+    const hit = cache.get(entry.signature)
+    if (!hit) return false
+    if (delivery) {
+      cached.set(slot, entry)
+      return true
     }
-    while (pending.size) {
-      const first = pending.entries().next()
-      if (first.done) break
-      const [slot, entry] = first.value
+    cache.delete(entry.signature)
+    cache.set(entry.signature, hit)
+    entry.resolve(hit.payload)
+    delivered += 1
+    if (delivered >= CACHE_DELIVERIES_PER_TASK) scheduleDelivery()
+    return true
+  }
+
+  function pump(): void {
+    if (inFlight || disposed) return
+    for (const [slot, entry] of pending) {
       pending.delete(slot)
-      const hit = cache.get(entry.signature)
-      if (hit) {
-        cache.delete(entry.signature)
-        cache.set(entry.signature, hit)
-        entry.resolve(hit.payload)
-        delivered += 1
-        if (delivered >= CACHE_DELIVERIES_PER_TASK) {
-          scheduleDelivery()
-          return
-        }
-        continue
-      }
+      if (serveCached(slot, entry)) continue
       const key = nextKey++
       const running: InFlight = { ...entry, slot, key, cancelled: false, abort: new AbortController() }
       inFlight = running
@@ -302,8 +297,9 @@ export function createGlassLensBaker(
   }
 
   const cancel = (slot: string) => {
-    const waiting = pending.get(slot)
+    const waiting = pending.get(slot) ?? cached.get(slot)
     pending.delete(slot)
+    cached.delete(slot)
     waiting?.resolve(null)
     if (inFlight?.slot === slot) abortInFlight()
   }
@@ -315,11 +311,12 @@ export function createGlassLensBaker(
     slice: boolean,
   ): Promise<BakedPayload | null> => {
     if (disposed) return Promise.resolve(null)
-    pending.get(slot)?.resolve(null)
-    if (inFlight?.slot === slot) abortInFlight()
+    cancel(slot)
     const snapshot = snapshotInput(input)
     return new Promise((resolve, reject) => {
-      pending.set(slot, { kind, input: snapshot, slice, signature: signature(kind, snapshot, slice), resolve, reject })
+      const entry = { kind, input: snapshot, slice, signature: signature(kind, snapshot, slice), resolve, reject }
+      if (serveCached(slot, entry)) return
+      pending.set(slot, entry)
       pump()
     })
   }
@@ -345,6 +342,8 @@ export function createGlassLensBaker(
       detachWorker()
       for (const entry of pending.values()) entry.resolve(null)
       pending.clear()
+      for (const entry of cached.values()) entry.resolve(null)
+      cached.clear()
       abortInFlight()
       inFlight = null
       cache.clear()

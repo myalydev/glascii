@@ -38,13 +38,6 @@ function boxPass(
   step: number,
   radius: number,
 ): void {
-  if (radius <= 0) {
-    for (let line = 0; line < lines; line += 1) {
-      const base = line * lineStep
-      for (let i = 0; i < length; i += 1) to[base + i * step] = from[base + i * step] ?? 0
-    }
-    return
-  }
   const scale = 1 / (2 * radius + 1)
   const last = length - 1
   const fastInterior = 2 * radius + 1 < length
@@ -157,6 +150,7 @@ function* innerShadowCoverage(
     const spare = new Float32Array(hole.length)
     for (const kernel of gaussianBoxes(sigma)) {
       const radius = (kernel - 1) / 2
+      if (radius === 0) continue
       boxPass(hole, spare, gridHeight, gridWidth, gridWidth, 1, radius)
       yield
       boxPass(spare, hole, gridWidth, gridHeight, 1, gridWidth, radius)

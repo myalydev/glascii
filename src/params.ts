@@ -71,6 +71,8 @@ const ANGLE_PRECISION = 1e9
 /** Wrap any finite angle in degrees into (-180, 180]. */
 export function normalizeGlassAngle(degrees: number): number {
   if (!Number.isFinite(degrees)) return GLASS_DEFAULTS.lightAngle
+  // Avoid cancellation when the number of turns exceeds integer precision.
+  if (Math.abs(degrees) > Number.MAX_SAFE_INTEGER - 360) degrees %= 360
   const turns = Math.floor((degrees + 180) / 360)
   const wrapped =
     turns === 0

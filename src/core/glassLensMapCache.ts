@@ -100,8 +100,9 @@ function decodedMap(
         if (!settled) {
           settled = true
           rejectPending = null
-          if (!cancelled) onError()
+          // URL construction can fail synchronously before the pool entry exists.
           reject(error)
+          if (!cancelled) queueMicrotask(onError)
         }
       }
     })()
@@ -178,5 +179,61 @@ export function acquireGlassLensMap(blob: Blob, kind: GlassLensMapUrls): GlassLe
       if (pool.get(blob) === shared) pool.delete(blob)
       shared.release()
     },
+  }
+}
+
+type MapUrls<T> = { [K in keyof T]: T[K] extends Blob ? string : string | null }
+
+function releaseAll(batch: GlassLensMapLease[]): void {
+  for (const lease of batch) lease.release()
+}
+
+/** One installed batch and at most one decoding replacement per renderer. */
+export class LensMapSet {
+  private active: GlassLensMapLease[] = []
+  private decoding: GlassLensMapLease[] | null = null
+
+  async replace<T extends (Blob | null)[]>(
+    kind: GlassLensMapUrls,
+    blobs: [...T],
+    install: (urls: MapUrls<T>) => void,
+  ): Promise<boolean> {
+    this.cancel()
+    const next: GlassLensMapLease[] = []
+    this.decoding = next
+    try {
+      const urls = await Promise.all(blobs.map((blob) => {
+        if (!blob) return null
+        const lease = acquireGlassLensMap(blob, kind)
+        next.push(lease)
+        return lease.url
+      }))
+      if (this.decoding !== next) return false
+      // Promise.all preserves the order and null slots of the input tuple.
+      install(urls as MapUrls<T>)
+      if (this.decoding !== next) return false
+      this.decoding = null
+      const previous = this.active
+      this.active = next
+      releaseAll(previous)
+      return true
+    } catch (error) {
+      if (this.decoding !== next) return false
+      this.cancel()
+      throw error
+    }
+  }
+
+  cancel(): void {
+    if (!this.decoding) return
+    const batch = this.decoding
+    this.decoding = null
+    releaseAll(batch)
+  }
+
+  dispose(): void {
+    this.cancel()
+    releaseAll(this.active)
+    this.active = []
   }
 }

@@ -88,6 +88,8 @@ const GlassInner = forwardRef<HTMLElement, GlassProps<GlassElementTag>>(function
     mapUrls,
     filterId,
     baker,
+    onBakeError,
+    lazy,
     lensDisabled,
     style,
     children,
@@ -98,36 +100,38 @@ const GlassInner = forwardRef<HTMLElement, GlassProps<GlassElementTag>>(function
   const tag: GlassElementTag = as ?? 'div'
   const [hostElement, setHostElement] = useState<HTMLElement | null>(null)
   const handleRef = useRef<GlassLensHandle | null>(null)
-  const mountedOptionsRef = useRef<MountGlassLensOptions | null>(null)
-
+  // React provides a full set of values each render. Include undefined so removing
+  // a prop resets it while imperative handle.update() remains a partial merge.
   const lensOptions = useMemo<MountGlassLensOptions>(
     () => ({
-      ...(preset !== undefined ? { preset } : {}),
-      ...(refraction !== undefined ? { refraction } : {}),
-      ...(depth !== undefined ? { depth } : {}),
-      ...(dispersion !== undefined ? { dispersion } : {}),
-      ...(frost !== undefined ? { frost } : {}),
-      ...(lightAngle !== undefined ? { lightAngle } : {}),
-      ...(lightIntensity !== undefined ? { lightIntensity } : {}),
-      ...(splay !== undefined ? { splay } : {}),
-      ...(radius !== undefined ? { radius } : {}),
-      ...(cornerShape !== undefined ? { cornerShape } : {}),
-      ...(ellipse !== undefined ? { ellipse } : {}),
-      ...(orientation !== undefined ? { orientation } : {}),
-      ...(sliceMaps !== undefined ? { sliceMaps } : {}),
-      ...(saturation !== undefined ? { saturation } : {}),
-      ...(tint !== undefined ? { tint } : {}),
-      ...(backdrop !== undefined ? { backdrop } : {}),
-      ...(backdropOverlay !== undefined ? { backdropOverlay } : {}),
-      ...(backdropScene !== undefined ? { backdropScene } : {}),
-      ...(innerShadows !== undefined ? { innerShadows } : {}),
-      ...(motion !== undefined ? { motion } : {}),
-      ...(variants !== undefined ? { variants } : {}),
-      ...(density !== undefined ? { density } : {}),
-      ...(renderer !== undefined ? { renderer } : {}),
-      ...(mapUrls !== undefined ? { mapUrls } : {}),
-      ...(filterId !== undefined ? { id: filterId } : {}),
-      ...(baker !== undefined ? { baker } : {}),
+      preset,
+      refraction,
+      depth,
+      dispersion,
+      frost,
+      lightAngle,
+      lightIntensity,
+      splay,
+      radius,
+      cornerShape,
+      ellipse,
+      orientation,
+      sliceMaps,
+      saturation,
+      tint,
+      backdrop,
+      backdropOverlay,
+      backdropScene,
+      innerShadows,
+      motion,
+      variants,
+      density,
+      renderer,
+      mapUrls,
+      id: filterId,
+      baker,
+      onBakeError,
+      lazy,
     }),
     [
       preset,
@@ -156,39 +160,24 @@ const GlassInner = forwardRef<HTMLElement, GlassProps<GlassElementTag>>(function
       mapUrls,
       filterId,
       baker,
+      onBakeError,
+      lazy,
     ],
   )
 
-  const latestOptionsRef = useRef<MountGlassLensOptions>(lensOptions)
-  latestOptionsRef.current = lensOptions
+  useEffect(() => {
+    if (!hostElement || lensDisabled) return
+    return () => {
+      handleRef.current?.dispose()
+      handleRef.current = null
+    }
+  }, [hostElement, lensDisabled])
 
   useEffect(() => {
     if (!hostElement || lensDisabled) return
-    const initial: MountGlassLensOptions = {
-      ...latestOptionsRef.current,
-      ...(sliceMaps !== undefined ? { sliceMaps } : {}),
-      ...(renderer !== undefined ? { renderer } : {}),
-      ...(mapUrls !== undefined ? { mapUrls } : {}),
-      ...(baker !== undefined ? { baker } : {}),
-      ...(filterId !== undefined ? { id: filterId } : {}),
-    }
-    mountedOptionsRef.current = latestOptionsRef.current
-    const handle = mountGlassLens(hostElement, initial)
-    handleRef.current = handle
-    return () => {
-      handle.dispose()
-      if (handleRef.current === handle) {
-        handleRef.current = null
-        mountedOptionsRef.current = null
-      }
-    }
-  }, [hostElement, lensDisabled, sliceMaps, renderer, mapUrls, baker, filterId])
-
-  useEffect(() => {
-    if (!handleRef.current || mountedOptionsRef.current === lensOptions) return
-    mountedOptionsRef.current = lensOptions
-    handleRef.current.update(lensOptions)
-  }, [lensOptions])
+    if (handleRef.current) handleRef.current.update(lensOptions)
+    else handleRef.current = mountGlassLens(hostElement, lensOptions)
+  }, [hostElement, lensDisabled, lensOptions])
 
   const mergedStyle = useMemo<CSSProperties | undefined>(() => {
     const autoRadius = formatRadiusStyle(radius, ellipse)

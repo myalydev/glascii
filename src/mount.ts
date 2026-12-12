@@ -28,6 +28,11 @@ import {
 import type { GlassParams } from './params.js'
 import { GLASS_PRESETS, isGlassPreset, resolveGlassParams, type GlassPreset } from './presets.js'
 
+import { lensRoot } from './core/lensRoot.js'
+import { opticalKey } from './core/mapKey.js'
+import { canStretchAtlas } from './core/pieces.js'
+import { watchSize, whenNearViewport } from './core/visibility.js'
+
 const WHITESPACE_RE = /\s+/
 
 export type GlassRadius = number | CornerRadii
@@ -35,6 +40,8 @@ export type GlassLensRendererMode = 'auto' | 'svg' | 'safari' | 'backdrop'
 export type ActiveGlassRenderer = 'svg' | 'backdrop' | 'safari'
 
 export interface MountGlassLensOptions extends Partial<GlassParams> {
+  /** Wait until the element is within 256 CSS pixels of the viewport before first use. */
+  readonly lazy?: boolean
   /** Base optical preset ('clear' | 'prism' | 'frost'). Explicit optical props override it. */
   readonly preset?: GlassPreset
   /** Explicit corner radius in px (or per-corner radii). Omit to read computed CSS border-radius. */
@@ -45,8 +52,10 @@ export interface MountGlassLensOptions extends Partial<GlassParams> {
   readonly ellipse?: boolean
   /** Local rotation / mirroring orientation for specular light alignment. */
   readonly orientation?: GlassLensOrientation
-  /** Enable analytical 9-slice atlas maps for zero-rebake live resizing in Chromium, Safari & Firefox. */
+  /** Reuse analytical atlas maps on compatible SVG and image-backed resizes. */
   readonly sliceMaps?: boolean
+  /** Report an automatic bake failure. Explicit refresh() also exposes failures to its caller. */
+  readonly onBakeError?: (error: unknown) => void
   /** CSS backdrop saturation multiplier (default 1). */
   readonly saturation?: number
   /** Optional surface tint color. Pass `null` to disable automatic preset tinting. */
@@ -59,7 +68,7 @@ export interface MountGlassLensOptions extends Partial<GlassParams> {
   readonly backdropScene?: GlassLensBackdropScene | null
   /** Optional inner shadow layers baked into Chromium SVG filter shade maps. */
   readonly innerShadows?: readonly GlassLensInnerShadow[]
-  /** Active Chromium motion degradation tier (`'lens' | 'refraction' | 'frost' | null`). */
+  /** Temporary interaction tier for SVG or CSS overlay resizing (`'lens' | 'refraction' | 'frost' | null`). */
   readonly motion?: GlassLensMotionTier | null
   /** Mounted SVG filter variants in Chromium (defaults to all 4 tiers). */
   readonly variants?: readonly GlassLensFilterVariant[]
@@ -84,7 +93,7 @@ export interface GlassLensHandle {
   update(next: Partial<MountGlassLensOptions>): void
   /** Force an immediate measurement and bake pass. */
   refresh(): Promise<boolean>
-  /** Switch Chromium motion degradation tier instantaneously without rebaking. */
+  /** Select a gesture tier. Null restores full quality and settles any deferred overlay resize. */
   setMotion(tier: GlassLensMotionTier | null): void
   /** Synchronize inline-SVG backdrop coordinates after movement or scroll (Safari/Firefox). */
   syncBackdrop(): void
@@ -185,34 +194,20 @@ function restoreInlineProp(
   else element.style.removeProperty(prop)
 }
 
-function cornersEqual(a: GlassLensCorners | null, b: GlassLensCorners): boolean {
-  return (
-    a !== null &&
-    Math.abs(a.topLeft - b.topLeft) < 0.25 &&
-    Math.abs(a.topRight - b.topRight) < 0.25 &&
-    Math.abs(a.bottomRight - b.bottomRight) < 0.25 &&
-    Math.abs(a.bottomLeft - b.bottomLeft) < 0.25
-  )
+interface RenderState {
+  width: number
+  height: number
+  key: string
 }
 
-function paramsNeedMapRebake(
-  prev: GlassParams | null,
-  next: GlassParams,
-  renderer: ActiveGlassRenderer,
-): boolean {
-  if (!prev) return true
-  if (
-    prev.refraction !== next.refraction ||
-    prev.depth !== next.depth ||
-    prev.lightAngle !== next.lightAngle ||
-    prev.lightIntensity !== next.lightIntensity ||
-    prev.splay !== next.splay
-  ) {
-    return true
-  }
-  if (renderer === 'svg') return prev.dispersion !== next.dispersion
-  if (renderer === 'safari') return prev.dispersion !== next.dispersion
-  return prev.dispersion !== next.dispersion || prev.frost !== next.frost
+function sameBox(a: RenderState | null, b: { width: number; height: number }): boolean {
+  return a?.width === b.width && a.height === b.height
+}
+
+function resolveRenderer(opts: MountGlassLensOptions): ActiveGlassRenderer {
+  if (opts.renderer && opts.renderer !== 'auto') return opts.renderer
+  if (supportsGlassLensBackdrop()) return 'svg'
+  return opts.backdrop || opts.backdropScene ? 'backdrop' : 'safari'
 }
 
 /**
@@ -227,50 +222,125 @@ export function mountGlassLens(
   element: HTMLElement,
   initialOptions: MountGlassLensOptions = {},
 ): GlassLensHandle {
-  let opts: MountGlassLensOptions = { ...initialOptions }
-  const id = opts.id ?? `glascii-lens-${nextLensId++}`
+  let opts = { ...initialOptions }
+  let renderer = resolveRenderer(opts)
+  const defaultId = `glascii-lens-${nextLensId++}`
+  let disposed = false
+  let mounted: GlassLensHandle | null = null
+  let stopWaiting: (() => void) | null = null
+
+  function start(autoBake = true): GlassLensHandle {
+    stopWaiting?.()
+    stopWaiting = null
+    mounted = mountRenderer(element, opts, renderer, opts.id ?? defaultId, autoBake)
+    return mounted
+  }
+
+  if (opts.lazy) stopWaiting = whenNearViewport(element, () => start())
+  if (!stopWaiting) start()
+
+  return {
+    get id() {
+      return opts.id ?? defaultId
+    },
+    get renderer() {
+      return renderer
+    },
+    update(next) {
+      if (disposed) return
+      const previous = opts
+      opts = { ...opts, ...next }
+      const nextRenderer =
+        previous.renderer === opts.renderer &&
+        Boolean(previous.backdrop || previous.backdropScene) ===
+          Boolean(opts.backdrop || opts.backdropScene)
+          ? renderer
+          : resolveRenderer(opts)
+      if (!mounted) {
+        renderer = nextRenderer
+        if (!opts.lazy) start()
+        return
+      }
+      if (
+        renderer !== nextRenderer ||
+        previous.id !== opts.id ||
+        previous.baker !== opts.baker ||
+        previous.mapUrls !== opts.mapUrls ||
+        previous.sliceMaps !== opts.sliceMaps ||
+        (renderer === 'svg' && previous.variants?.join() !== opts.variants?.join())
+      ) {
+        mounted.dispose()
+        renderer = nextRenderer
+        start()
+      } else {
+        mounted.update(opts)
+      }
+    },
+    setMotion(tier) {
+      if (disposed) return
+      opts.motion = tier
+      mounted?.setMotion(tier)
+    },
+    refresh: () => disposed ? Promise.resolve(false) : (mounted ?? start(false)).refresh(),
+    syncBackdrop: () => mounted?.syncBackdrop(),
+    dispose() {
+      if (disposed) return
+      disposed = true
+      stopWaiting?.()
+      stopWaiting = null
+      mounted?.dispose()
+      mounted = null
+    },
+  }
+}
+
+function mountRenderer(
+  element: HTMLElement,
+  opts: MountGlassLensOptions,
+  renderer: ActiveGlassRenderer,
+  id: string,
+  autoBake: boolean,
+): GlassLensHandle {
   const baker = opts.baker ?? getSharedGlassLensBaker()
-  const mapUrls: GlassLensMapUrls = opts.mapUrls ?? 'object'
+  const mapUrls = opts.mapUrls ?? 'object'
   const sliceMaps = opts.sliceMaps === true
 
-  const mode = opts.renderer ?? 'auto'
-  const useSvg = mode === 'svg' || (mode === 'auto' && supportsGlassLensBackdrop())
-  const hasBackdropTarget = Boolean(opts.backdrop || opts.backdropScene)
-  const renderer: ActiveGlassRenderer = useSvg
-    ? 'svg'
-    : mode === 'backdrop' || (mode === 'auto' && hasBackdropTarget)
-      ? 'backdrop'
-      : 'safari'
-
-  const filter = renderer === 'svg'
-    ? new GlassLensFilter(id, {
-        baker,
-        mapUrls,
-        sliceMaps,
-        ...(opts.variants ? { variants: opts.variants } : {}),
-      })
-    : null
+  const filter =
+    renderer === 'svg'
+      ? new GlassLensFilter(id, {
+          root: lensRoot(element),
+          baker,
+          mapUrls,
+          sliceMaps,
+          ...(opts.variants ? { variants: opts.variants } : {}),
+        })
+      : null
   const liveStretch = filter && sliceMaps ? createGlassLensLiveStretch() : null
 
-  const backdropHost = renderer === 'backdrop'
-    ? new GlassLensBackdropHost(id, {
-        baker,
-        mapUrls,
-        sliceMaps,
-        backdrop: opts.backdrop ?? null,
-        overlay: opts.backdropOverlay ?? null,
-        scene: opts.backdropScene ?? null,
-        tint: opts.tint ?? null,
-      })
-    : null
+  const backdropHost =
+    renderer === 'backdrop'
+      ? new GlassLensBackdropHost(id, {
+          baker,
+          mapUrls,
+          sliceMaps,
+          backdrop: opts.backdrop ?? null,
+          overlay: opts.backdropOverlay ?? null,
+          scene: opts.backdropScene ?? null,
+          tint: opts.tint ?? null,
+        })
+      : null
 
-  const safari = renderer === 'safari'
-    ? new GlassLensSafariOverlay(id, { baker, mapUrls })
-    : null
+  const safari = renderer === 'safari' ? new GlassLensSafariOverlay(id, { baker, mapUrls }) : null
 
-  if (filter && opts.motion !== undefined) {
-    filter.setMotion(opts.motion)
+  const svgHost = filter ?? backdropHost
+  const host = svgHost ?? safari
+
+  function setMotion(tier: GlassLensMotionTier | null) {
+    svgHost?.setMotion(tier)
+    if (filter) liveStretch?.syncActive(filter)
   }
+
+  if (opts.motion) setMotion(opts.motion)
 
   const savedBackdrop: [string, string] = [
     element.style.getPropertyValue('backdrop-filter'),
@@ -280,281 +350,202 @@ export function mountGlassLens(
     element.style.getPropertyValue('-webkit-backdrop-filter'),
     element.style.getPropertyPriority('-webkit-backdrop-filter'),
   ]
-  const savedBackground: [string, string] = [
-    element.style.getPropertyValue('background'),
-    element.style.getPropertyPriority('background'),
-  ]
-  let appliedBackgroundTint = false
+  // Remember author styles before the overlay or our own tint can affect a computed read.
+  const style = element.style
+  const view = element.ownerDocument.defaultView
+  const initialStyle = view?.getComputedStyle(element)
+  let originalColor = style.getPropertyValue('background-color')
+  let originalPriority = style.getPropertyPriority('background-color')
+  let authorColor = initialStyle?.backgroundColor || style.backgroundColor
+  let authorImage = initialStyle?.backgroundImage || style.backgroundImage
+  let written: string | null = null
+  let lastTint: string | null = null
 
-  const resolveTint = (): string | null => {
-    if (opts.tint !== undefined) return opts.tint
-    if (opts.preset && isGlassPreset(opts.preset)) {
-      const view = element.ownerDocument.defaultView
-      const computed = view?.getComputedStyle(element)
-      const hasAuthorBg =
-        !isTransparentCssColor(element.style.backgroundColor) ||
-        Boolean(element.style.backgroundImage) ||
-        (computed !== undefined &&
-          (!isTransparentCssColor(computed.backgroundColor) ||
-            (computed.backgroundImage !== '' && computed.backgroundImage !== 'none')))
-      if (!hasAuthorBg) return GLASS_PRESETS[opts.preset].tint
+  const restoreTint = () => {
+    if (written !== null && style.getPropertyValue('background-color') === written) {
+      restoreInlineProp(element, 'background-color', originalColor, originalPriority)
     }
-    return null
+    written = lastTint = null
   }
 
-  const syncTint = () => {
-    const nextTint = resolveTint()
-    if (backdropHost) {
-      backdropHost.setTint(nextTint)
-      return
+  function syncTint(): void {
+    const current = style.getPropertyValue('background-color')
+    if (!backdropHost && current !== (written ?? originalColor)) {
+      originalColor = current
+      originalPriority = style.getPropertyPriority('background-color')
+      const computed = view?.getComputedStyle(element)
+      authorColor = computed?.backgroundColor || style.backgroundColor
+      authorImage = computed?.backgroundImage || style.backgroundImage
+      written = lastTint = null
     }
-    if (nextTint !== null) {
-      element.style.background = nextTint
-      appliedBackgroundTint = true
-    } else if (appliedBackgroundTint) {
-      restoreInlineProp(element, 'background', savedBackground[0], savedBackground[1])
-      appliedBackgroundTint = false
+    const hasColor = !isTransparentCssColor(authorColor)
+    const preset =
+      !hasColor && (!authorImage || authorImage === 'none') && isGlassPreset(opts.preset)
+        ? GLASS_PRESETS[opts.preset].tint
+        : null
+    const tint = opts.tint === undefined ? preset : opts.tint
+    if (backdropHost) {
+      backdropHost.attach(element, tint ?? (hasColor ? authorColor : null))
+    } else if (tint !== lastTint) {
+      if (tint === null) restoreTint()
+      else {
+        style.setProperty('background-color', tint)
+        written = style.getPropertyValue('background-color')
+        lastTint = tint
+      }
     }
   }
 
   let disposed = false
-  let hasBaked = false
-  let bakeSeq = 0
-  let lastWidth = 0
-  let lastHeight = 0
-  let lastCorners: GlassLensCorners | null = null
-  let lastParams: GlassParams | null = null
-  let lastSaturation = opts.saturation ?? 1
-  let lastEllipse = opts.ellipse === true
-  let lastCornerShape = opts.cornerShape
-  let lastDensity = 0
+  let installed: RenderState | null = null
+  let pending: RenderState | null = null
+  let backdropCss = ''
+  const readSaturation = () =>
+    opts.saturation !== undefined && Number.isFinite(opts.saturation)
+      ? Math.max(0, opts.saturation)
+      : 1
 
-  const measureBox = (): { readonly width: number; readonly height: number } | null => {
-    const rect = element.getBoundingClientRect()
-    const rawW = element.offsetWidth || rect.width
-    const rawH = element.offsetHeight || rect.height
-    if (rawW <= 0 || rawH <= 0) return null
-    return {
-      width: Math.max(2, Math.round(rawW)),
-      height: Math.max(2, Math.round(rawH)),
-    }
+  function measureBox() {
+    const w = element.offsetWidth
+    const h = element.offsetHeight
+    const rect = w && h ? null : element.getBoundingClientRect()
+    const width = w || Math.round(rect?.width ?? 0)
+    const height = h || Math.round(rect?.height ?? 0)
+    return width > 0 && height > 0
+      ? { width: Math.max(2, width), height: Math.max(2, height) }
+      : null
   }
 
-  const bake = async (force = false): Promise<boolean> => {
-    if (disposed) return false
-    const box = measureBox()
-    if (!box) return false
+  function cancelPending() {
+    if (!pending) return
+    pending = null
+    host?.cancelPendingUpdate()
+  }
 
+  async function bake(force = false, box = measureBox()): Promise<boolean> {
+    if (!host || disposed) return false
+    if (!box) {
+      cancelPending()
+      return false
+    }
+    const { width, height } = box
     const params = resolveGlassParams(opts)
-    const saturation =
-      typeof opts.saturation === 'number' && Number.isFinite(opts.saturation) ? opts.saturation : 1
+    const saturation = readSaturation()
     const density =
-      typeof opts.density === 'number' && Number.isFinite(opts.density) && opts.density > 0
+      opts.density && Number.isFinite(opts.density) && opts.density > 0
         ? opts.density
         : defaultDensity(element)
-    const corners = readElementCorners(element, box.width, box.height, opts.radius)
-    const ellipse = opts.ellipse === true
-    const cornerShape = opts.cornerShape
-
-    const sizeChanged =
-      Math.abs(box.width - lastWidth) > 0.5 || Math.abs(box.height - lastHeight) > 0.5
-    const geometryChanged =
-      sizeChanged ||
-      !cornersEqual(lastCorners, corners) ||
-      ellipse !== lastEllipse ||
-      cornerShape !== lastCornerShape ||
-      Math.abs(density - lastDensity) > 0.01
-
-    syncTint()
-
-    // Fast path: Chromium frost/saturation updates need zero SVG map rebake.
-    if (
-      !force &&
-      hasBaked &&
-      filter &&
-      !geometryChanged &&
-      !paramsNeedMapRebake(lastParams, params, 'svg')
-    ) {
-      if (lastParams?.frost !== params.frost || lastSaturation !== saturation) {
-        setBackdropCss(element, glassLensBackdrop(id, params, saturation))
-      }
-      lastParams = params
-      lastSaturation = saturation
-      return true
-    }
-
-    // Fast path: Safari frost/saturation updates only refresh CSS backdrop-filter rules.
-    if (
-      !force &&
-      hasBaked &&
-      safari &&
-      !geometryChanged &&
-      !paramsNeedMapRebake(lastParams, params, 'safari')
-    ) {
-      safari.attach(element, params, saturation, opts.orientation)
-      lastParams = params
-      lastSaturation = saturation
-      return true
-    }
-
-    // Fast path: 9-slice live stretch during resize in Chromium without rebaking maps.
-    if (
-      !force &&
-      hasBaked &&
-      filter &&
-      liveStretch &&
-      sizeChanged &&
-      cornersEqual(lastCorners, corners) &&
-      ellipse === lastEllipse &&
-      cornerShape === lastCornerShape &&
-      Math.abs(density - lastDensity) <= 0.01 &&
-      !paramsNeedMapRebake(lastParams, params, 'svg')
-    ) {
-      const slices = filter.getSlices()
-      if (slices?.columns && slices.rows) {
-        liveStretch.stretchTo(filter, box.width, box.height)
-        lastWidth = box.width
-        lastHeight = box.height
-        if (lastParams?.frost !== params.frost || lastSaturation !== saturation) {
-          setBackdropCss(element, glassLensBackdrop(id, params, saturation))
-        }
-        lastParams = params
-        lastSaturation = saturation
-        return true
-      }
-    }
-
-    // Fast path: 9-slice live stretch during resize in Safari/Firefox inline-SVG backdrop mode.
-    if (
-      !force &&
-      hasBaked &&
-      backdropHost &&
-      sliceMaps &&
-      sizeChanged &&
-      cornersEqual(lastCorners, corners) &&
-      ellipse === lastEllipse &&
-      cornerShape === lastCornerShape &&
-      Math.abs(density - lastDensity) <= 0.01 &&
-      !paramsNeedMapRebake(lastParams, params, 'backdrop')
-    ) {
-      const slices = backdropHost.getSlices()
-      if (slices?.columns && slices.rows) {
-        backdropHost.stretchTo(box.width, box.height, corners)
-        lastWidth = box.width
-        lastHeight = box.height
-        lastParams = params
-        lastSaturation = saturation
-        return true
-      }
-    }
-
-    const seq = ++bakeSeq
-    lastWidth = box.width
-    lastHeight = box.height
-    lastCorners = corners
-    lastParams = params
-    lastSaturation = saturation
-    lastEllipse = ellipse
-    lastCornerShape = cornerShape
-    lastDensity = density
-
+    const corners = readElementCorners(element, width, height, opts.radius)
     const input: GlassLensFilterInput = {
       lens: params,
-      width: box.width,
-      height: box.height,
+      width,
+      height,
       corners,
-      ...(cornerShape ? { cornerShape } : {}),
-      ...(ellipse ? { ellipse: true } : {}),
-      ...(opts.orientation ? { orientation: opts.orientation } : {}),
-      ...(opts.innerShadows && opts.innerShadows.length > 0
-        ? { innerShadows: opts.innerShadows }
-        : {}),
       density,
+      cornerShape: opts.cornerShape,
+      ellipse: opts.ellipse,
+      orientation: opts.orientation,
+      innerShadows: safari ? undefined : opts.innerShadows,
     }
 
+    syncTint()
+    safari?.attach(element, params, saturation, opts.orientation)
+    backdropHost?.setSaturation(saturation)
     if (filter) {
-      if (!hasBaked) {
-        setBackdropCss(element, glassLensFallbackBackdrop(params, saturation))
+      const css = installed
+        ? glassLensBackdrop(id, params, saturation)
+        : glassLensFallbackBackdrop(params, saturation)
+      if (css !== backdropCss) {
+        setBackdropCss(element, css)
+        backdropCss = css
       }
-      if (!(await filter.update(input)) || disposed || seq !== bakeSeq) return false
-      hasBaked = true
-      liveStretch?.reset()
-      const liveParams = resolveGlassParams(opts)
-      const liveSat =
-        typeof opts.saturation === 'number' && Number.isFinite(opts.saturation)
-          ? opts.saturation
-          : 1
-      setBackdropCss(element, glassLensBackdrop(id, liveParams, liveSat))
-      return true
     }
 
-    if (backdropHost) {
-      backdropHost.attach(element, resolveTint())
-      if (hasBaked && sizeChanged) backdropHost.stretchTo(box.width, box.height, corners)
-      if (!(await backdropHost.update(input)) || disposed || seq !== bakeSeq) return false
-      hasBaked = true
-      backdropHost.syncBackdrop()
-      return true
+    // Filter-only edits neither invalidate maps nor compete with a pending bake.
+    const key = opticalKey(input, params, Boolean(safari))
+    const target = { width, height, key }
+    if (!force && pending?.key === key && sameBox(pending, target)) return false
+    cancelPending()
+    if (!force && installed?.key === key) {
+      const reuse =
+        sameBox(installed, target) ||
+        (!opts.ellipse &&
+          canStretchAtlas(svgHost?.getSlices() ?? null, width, height, density) &&
+          (filter
+            ? liveStretch?.stretchTo(filter, width, height)
+            : backdropHost?.stretchTo(width, height, corners)))
+      if (reuse) {
+        svgHost?.setOptics(params, width, height)
+        installed = target
+        return true
+      }
     }
 
-    if (safari) {
-      safari.attach(element, params, saturation, opts.orientation)
-      if (!(await safari.update(input)) || disposed || seq !== bakeSeq) return false
-      hasBaked = true
+    pending = target
+    const optionsAtStart = opts
+    try {
+      if (!(await host.update(input)) || disposed || pending !== target) return false
+      installed = target
+      const latest = opts === optionsAtStart ? params : resolveGlassParams(opts)
+      if (latest !== params) svgHost?.setOptics(latest, width, height)
+      if (filter) {
+        liveStretch?.reset()
+        backdropCss = glassLensBackdrop(id, latest, readSaturation())
+        setBackdropCss(element, backdropCss)
+      }
       return true
+    } catch (error) {
+      if (disposed || pending !== target) return false
+      throw error
+    } finally {
+      if (pending === target) pending = null
     }
-
-    return false
   }
 
-  let resizeObserver: ResizeObserver | null = null
-  if (typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver(() => {
+  function requestBake(box = measureBox()) {
+    void bake(false, box).catch((error: unknown) => {
       if (disposed) return
-      const box = measureBox()
-      if (!box) return
-      if (
-        bakeSeq > 0 &&
-        Math.abs(box.width - lastWidth) <= 0.5 &&
-        Math.abs(box.height - lastHeight) <= 0.5
-      ) {
-        backdropHost?.syncBackdrop()
-        return
-      }
-      void bake(false)
+      if (opts.onBakeError) opts.onBakeError(error)
+      else console.error('glass lens: update failed', error)
     })
-    resizeObserver.observe(element)
   }
 
-  void bake(false)
+  const stopWatching = watchSize(element, () => {
+    if (disposed) return
+    const box = measureBox()
+    if (box && sameBox(pending ?? installed, box)) {
+      backdropHost?.syncBackdrop()
+      return
+    }
+    // During an explicit gesture the CSS overlay follows the box at 100% size.
+    // Keep its last complete maps until release instead of racing the encoder.
+    if (safari && opts.motion && box && installed && !pending) return
+    requestBake(box)
+  })
+
+  if (autoBake) requestBake()
 
   return {
     id,
     renderer,
     update(next) {
       if (disposed) return
-      opts = { ...opts, ...next }
-      if (filter && next.motion !== undefined) {
-        filter.setMotion(next.motion)
-        liveStretch?.syncActive(filter)
-      }
+      const previous = opts
+      opts = next
+      if (previous.motion !== opts.motion) setMotion(opts.motion ?? null)
       if (backdropHost) {
-        if ('backdrop' in next) backdropHost.setBackdrop(next.backdrop ?? null)
-        if ('backdropOverlay' in next) backdropHost.setOverlay(next.backdropOverlay ?? null)
-        if ('backdropScene' in next) backdropHost.setScene(next.backdropScene ?? null)
+        backdropHost.setBackdrop(opts.backdrop ?? null)
+        backdropHost.setOverlay(opts.backdropOverlay ?? null)
+        backdropHost.setScene(opts.backdropScene ?? null)
       }
-      void bake(false)
+      requestBake()
     },
     refresh() {
-      return bake(true)
+      return disposed ? Promise.resolve(false) : bake(true)
     },
     setMotion(tier) {
-      if (disposed) return
-      opts = { ...opts, motion: tier }
-      if (filter) {
-        filter.setMotion(tier)
-        liveStretch?.syncActive(filter)
-      }
+      setMotion(tier)
+      if (safari && !tier) requestBake()
     },
     syncBackdrop() {
       if (disposed) return
@@ -563,9 +554,8 @@ export function mountGlassLens(
     dispose() {
       if (disposed) return
       disposed = true
-      bakeSeq += 1
-      resizeObserver?.disconnect()
-      resizeObserver = null
+      pending = null
+      stopWatching?.()
       if (filter) {
         filter.dispose()
         restoreInlineProp(element, 'backdrop-filter', savedBackdrop[0], savedBackdrop[1])
@@ -582,10 +572,7 @@ export function mountGlassLens(
       if (safari) {
         safari.dispose()
       }
-      if (appliedBackgroundTint) {
-        restoreInlineProp(element, 'background', savedBackground[0], savedBackground[1])
-        appliedBackgroundTint = false
-      }
+      restoreTint()
     },
   }
 }

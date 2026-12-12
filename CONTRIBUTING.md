@@ -10,7 +10,12 @@ Thank you for your interest in contributing to `glascii`.
 bun install
 bun run check   # run typecheck (TS), Biome lint, and bun test
 bun run build   # compile library to dist/
+bun run test:package  # compile strict consumers against the packed tarball
+bunx playwright install chromium webkit firefox
+bun run test:browser  # exercise real canvas, worker, DOM and React updates
 ```
+
+The browser runner uses Node 20+ and a temporary loopback server. Run individual engines with `bun run test:browser webkit firefox`. Playwright is a development dependency. Check actual mobile hardware separately for rendering changes.
 
 ## Guidelines
 

@@ -14,6 +14,7 @@ describe('Glass JSX ergonomics', () => {
         dispersion={0.7}
         radius={999}
         sliceMaps
+        lazy
         onClick={() => {}}
       >
         Submit
@@ -26,6 +27,7 @@ describe('Glass JSX ergonomics', () => {
     expect(html).toContain('border-radius:999px')
     expect(html).toContain('>Submit</button>')
     expect(html).not.toContain('sliceMaps')
+    expect(html).not.toContain('lazy')
   })
 
   test('defaults to div and supports nested children', () => {

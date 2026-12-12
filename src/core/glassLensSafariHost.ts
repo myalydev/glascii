@@ -5,14 +5,14 @@
 //   owns unmasked interior frost, ::after (z-index:-1) owns masked curved bevel backdrop-filter + rim.
 // All properties emit literal values via replaceSync() + adoptedStyleSheets reassignment for iOS WebKit reliability.
 
+import { lensRoot } from './lensRoot.js'
 import type { GlassParams } from '../params.js'
 import type { GlassLensBaker } from './glassLensBakeQueue.js'
 import type { GlassLensFilterInput } from './glassLensFilterHost.js'
 import { glassLensLightTravel, type GlassLensOrientation } from './glassLensGeometry.js'
 import {
-  acquireGlassLensMap,
+  LensMapSet,
   resolveSupportedGlassCornerShape,
-  type GlassLensMapLease,
   type GlassLensMapUrls,
 } from './glassLensMapCache.js'
 import { glassLensSafariBackdrop, glassLensSafariBevelBackdrop } from './glassLensSvg.js'
@@ -44,144 +44,105 @@ interface SharedRule {
   refs: number
 }
 
-const rules = new Map<string, SharedRule>()
-const ruleList: SharedRule[] = []
-let adoptedSheet: CSSStyleSheet | null = null
-let attachedHosts = 0
+interface OverlayStyles {
+  root: Document | ShadowRoot
+  rules: Map<string, SharedRule>
+  hosts: number
+  sheet?: CSSStyleSheet
+  style?: HTMLStyleElement
+}
+
+const scopes = new WeakMap<Document | ShadowRoot, OverlayStyles>()
 let nextRule = 1
 let nextSlot = 1
 
-function ensureAdoptedSheet(): CSSStyleSheet | null {
-  if (typeof CSSStyleSheet !== 'function' || typeof CSSStyleSheet.prototype.replaceSync !== 'function') return null
-  if (!('adoptedStyleSheets' in document)) return null
-  try {
-    if (!adoptedSheet) {
-      const sheet = new CSSStyleSheet()
-      sheet.replaceSync(BASE_CSS)
-      adoptedSheet = sheet
-    }
-    return adoptedSheet
-  } catch {
-    adoptedSheet = null
-    return null
+function attachStyles(element: HTMLElement): OverlayStyles {
+  const root = lensRoot(element)
+  let scope = scopes.get(root)
+  if (!scope) {
+    scope = { root, rules: new Map(), hosts: 0 }
+    scopes.set(root, scope)
   }
+  if (++scope.hosts === 1) syncStyle(scope)
+  return scope
 }
 
-function allRuleCss(): string {
-  let text = BASE_CSS
-  for (const entry of ruleList) text += entry.css
-  return text
-}
-
-function syncStyle(): void {
-  if (typeof document === 'undefined') return
-  if (ruleList.length === 0 && attachedHosts === 0) {
-    if (adoptedSheet) {
-      const staleSheet = adoptedSheet
-      adoptedSheet = null
-      try {
-        if ('adoptedStyleSheets' in document && document.adoptedStyleSheets) {
-          document.adoptedStyleSheets = Array.from(document.adoptedStyleSheets).filter((sheet) => sheet !== staleSheet)
-        }
-      } catch {
-        // Ignore read-only adoptedStyleSheets mocks during teardown.
-      }
+function syncStyle(scope: OverlayStyles): void {
+  const { root, sheet, rules } = scope
+  if (!scope.hosts) {
+    scopes.delete(root)
+    scope.style?.remove()
+    if (sheet) root.adoptedStyleSheets = root.adoptedStyleSheets.filter((s) => s !== sheet)
+    return
+  }
+  const doc = 'host' in root ? root.ownerDocument : root
+  let css = BASE_CSS
+  for (const entry of rules.values()) css += entry.css
+  // Stylesheets must be constructed in the document that adopts them.
+  const Sheet = doc.defaultView?.CSSStyleSheet
+  if (!scope.style && Sheet?.prototype.replaceSync && 'adoptedStyleSheets' in root) {
+    try {
+      const active = sheet ?? new Sheet()
+      active.replaceSync(css)
+      // Reassign the array so WebKit invalidates backdrop filters reliably.
+      const current = Array.from(root.adoptedStyleSheets)
+      if (!current.includes(active)) current.push(active)
+      root.adoptedStyleSheets = current
+      scope.sheet = active
+      return
+    } catch {
+      // A restricted or partially implemented stylesheet API can still use a style element.
     }
-    const existing = document.getElementById(STYLE_ID)
-    if (existing instanceof HTMLStyleElement) existing.remove()
-    return
   }
-  const css = allRuleCss()
-  // Use replaceSync + array re-assignment so WebKit always invalidates adopted rules (insertRule can stall).
-  const adopted = ensureAdoptedSheet()
-  if (adopted) {
-    adopted.replaceSync(css)
-    const current = Array.from(document.adoptedStyleSheets)
-    document.adoptedStyleSheets = current.includes(adopted) ? [...current] : [...current, adopted]
-    return
-  }
-  const existing = document.getElementById(STYLE_ID)
-  const style = existing instanceof HTMLStyleElement ? existing : document.createElement('style')
-  if (!style.isConnected) {
+  if (!doc.createElement) return
+  const style = scope.style ?? doc.createElement('style')
+  if (!scope.style) {
+    scope.style = style
     style.id = STYLE_ID
     style.setAttribute('data-glascii-internal', 'true')
-    ;(document.head ?? document.body ?? document.documentElement).appendChild(style)
+    const container = 'host' in root ? root : root.head ?? root.body ?? root.documentElement
+    container.appendChild(style)
   }
   style.textContent = css
 }
 
+function backdrop(value: string | null): string {
+  return value && value !== 'none' ? `-webkit-backdrop-filter:${value};backdrop-filter:${value};` : ''
+}
+
 function acquireRule(
+  scope: OverlayStyles,
   kind: RuleKind,
-  l: string | null,
-  m: string | null,
-  b: string | null,
-  bf: string | null,
-  bbf: string | null,
+  light: string | null,
+  mask: string | null,
+  bevel: string | null,
+  frost: string | null,
+  edge: string | null,
 ): SharedRule {
-  const key = `${kind}\0${l ?? ''}\0${m ?? ''}\0${b ?? ''}\0${bf ?? ''}\0${bbf ?? ''}`
-  let entry = rules.get(key)
+  const key = [kind, light, mask, bevel, frost, edge].join('\0')
+  let entry = scope.rules.get(key)
   if (!entry) {
     const id = `glascii-s-${nextRule++}`
-    const parts: string[] = []
-    if (kind === 'dual') {
-      if (bf && bf !== 'none') {
-        parts.push(`[${SAFARI_ID_ATTR}="${id}"]::before{-webkit-backdrop-filter:${bf};backdrop-filter:${bf}}`)
-      }
-      const afterDecls: string[] = []
-      if (bbf && bbf !== 'none') {
-        afterDecls.push(`-webkit-backdrop-filter:${bbf}`, `backdrop-filter:${bbf}`)
-      }
-      if (m) {
-        afterDecls.push(
-          `-webkit-mask-image:url("${m}")`,
-          '-webkit-mask-size:100% 100%',
-          `mask-image:url("${m}")`,
-          'mask-size:100% 100%',
-        )
-      }
-      if (l && b) afterDecls.push(`background-image:url("${l}"),url("${b}")`)
-      else if (l) afterDecls.push(`background-image:url("${l}")`)
-      else if (b) afterDecls.push(`background-image:url("${b}")`)
-      if (afterDecls.length > 0) parts.push(`[${SAFARI_ID_ATTR}="${id}"]::after{${afterDecls.join(';')}}`)
-    } else if (kind === 'crystal') {
-      const beforeDecls: string[] = []
-      if (bbf && bbf !== 'none') {
-        beforeDecls.push(`-webkit-backdrop-filter:${bbf}`, `backdrop-filter:${bbf}`)
-      }
-      if (m) {
-        beforeDecls.push(
-          `-webkit-mask-image:url("${m}")`,
-          '-webkit-mask-size:100% 100%',
-          `mask-image:url("${m}")`,
-          'mask-size:100% 100%',
-        )
-      }
-      if (b) beforeDecls.push(`background-image:url("${b}")`)
-      if (beforeDecls.length > 0) parts.push(`[${SAFARI_ID_ATTR}="${id}"]::before{${beforeDecls.join(';')}}`)
-      if (l) parts.push(`[${SAFARI_ID_ATTR}="${id}"]::after{background-image:url("${l}")}`)
-    } else {
-      if (b) parts.push(`[${SAFARI_ID_ATTR}="${id}"]::before{background-image:url("${b}")}`)
-      if (l) parts.push(`[${SAFARI_ID_ATTR}="${id}"]::after{background-image:url("${l}")}`)
-    }
-    entry = { key, id, css: parts.join(''), refs: 0 }
-    rules.set(key, entry)
+    const selector = `[${SAFARI_ID_ATTR}="${id}"]`
+    const rim = light ? `url("${light}")` : ''
+    const bg = bevel ? `url("${bevel}")` : ''
+    const images = kind === 'dual' && rim ? (bg ? `${rim},${bg}` : rim) : bg
+    const layer = backdrop(edge) +
+      (mask ? `-webkit-mask-image:url("${mask}");-webkit-mask-size:100% 100%;mask-image:url("${mask}");mask-size:100% 100%;` : '') +
+      (images ? `background-image:${images}` : '')
+    const before = kind === 'dual' ? backdrop(frost) : layer
+    const after = kind === 'dual' ? layer : rim && `background-image:${rim}`
+    const css = (before ? `${selector}::before{${before}}` : '') +
+      (after ? `${selector}::after{${after}}` : '')
+    entry = { key, id, css, refs: 0 }
+    scope.rules.set(key, entry)
   }
-  entry.refs += 1
-  if (entry.refs === 1) {
-    ruleList.push(entry)
-    syncStyle()
-  }
+  entry.refs++
   return entry
 }
 
-function releaseRule(entry: SharedRule | null): void {
-  if (!entry) return
-  entry.refs -= 1
-  if (entry.refs > 0) return
-  rules.delete(entry.key)
-  const index = ruleList.indexOf(entry)
-  if (index >= 0) ruleList.splice(index, 1)
-  syncStyle()
+function releaseRule(scope: OverlayStyles, entry: SharedRule | null): boolean {
+  return !!entry && --entry.refs === 0 && scope.rules.delete(entry.key)
 }
 
 function pseudoFree(el: HTMLElement, view: Window, pseudo: '::before' | '::after'): boolean {
@@ -205,6 +166,7 @@ export interface GlassLensSafariOptions {
 }
 
 interface HostRestore {
+  readonly scope: OverlayStyles
   readonly element: HTMLElement
   readonly mode: GlassLensSafariMode
   readonly saved: readonly [prop: string, value: string, priority: string][]
@@ -227,16 +189,12 @@ export class GlassLensSafariOverlay {
   readonly id: string
   private readonly options: GlassLensSafariOptions
   private gen = 0
-  private leases: GlassLensMapLease[] = []
-  private pending = new Set<GlassLensMapLease[]>()
+  private readonly maps = new LensMapSet()
   private readonly slot: string
   private rule: SharedRule | null = null
   private mapUrlsState: { l: string | null; m: string | null; b: string | null } = { l: null, m: null, b: null }
   private backdropCss: string | null = null
   private bevelBackdropCss: string | null = null
-  private hasBevelMask = false
-  private hasBevelBg = false
-  private hasLight = false
   private ruleDirty = false
   private host: HostRestore | null = null
   private disposed = false
@@ -250,7 +208,12 @@ export class GlassLensSafariOverlay {
   async update(input: GlassLensFilterInput): Promise<boolean> {
     if (this.disposed) return false
     const gen = ++this.gen
-    this.releasePending()
+    this.maps.cancel()
+    if (this.host?.mode === 'css') {
+      // attach() has already installed the CSS-only treatment.
+      this.options.baker.cancel(this.slot)
+      return true
+    }
     // Omit innerShadows so Safari/Gecko keep native CSS box-shadow parity across full/rim/css modes.
     const cornerShape = resolveSupportedGlassCornerShape(input.cornerShape)
     const images = await this.options.baker.bakeSafari(this.slot, {
@@ -264,54 +227,24 @@ export class GlassLensSafariOverlay {
       density: input.density,
     })
     if (!images || this.disposed || gen !== this.gen) return false
-    const kind = this.options.mapUrls
-    const lightLease = images.light ? acquireGlassLensMap(images.light, kind) : null
-    const maskLease = images.bevelMask ? acquireGlassLensMap(images.bevelMask, kind) : null
-    const bgLease = images.bevelBg ? acquireGlassLensMap(images.bevelBg, kind) : null
-    const fresh: GlassLensMapLease[] = []
-    if (lightLease) fresh.push(lightLease)
-    if (maskLease) fresh.push(maskLease)
-    if (bgLease) fresh.push(bgLease)
-    this.pending.add(fresh)
-    let l: string | null
-    let m: string | null
-    let b: string | null
-    try {
-      ;[l, m, b] = await Promise.all([
-        lightLease ? lightLease.url : null,
-        maskLease ? maskLease.url : null,
-        bgLease ? bgLease.url : null,
-      ])
-    } catch (error) {
-      for (const lease of fresh) lease.release()
-      if (this.disposed || gen !== this.gen) return false
-      throw error
-    } finally {
-      this.pending.delete(fresh)
-    }
-    if (this.disposed || gen !== this.gen) {
-      for (const lease of fresh) lease.release()
-      return false
-    }
-    const staleLeases = this.leases
-    this.mapUrlsState = { l, m, b }
-    this.hasBevelMask = Boolean(m)
-    this.hasBevelBg = Boolean(b)
-    this.hasLight = Boolean(l)
-    this.leases = fresh
-    if (this.host) {
-      this.refreshRule()
-      this.syncHost(this.host)
-    } else {
-      this.ruleDirty = true
-    }
-    for (const lease of staleLeases) lease.release()
-    return true
+    return this.maps.replace(
+      this.options.mapUrls,
+      [images.light, images.bevelMask, images.bevelBg],
+      ([l, m, b]) => {
+        this.mapUrlsState = { l, m, b }
+        if (this.host) {
+          this.refreshRule()
+          this.syncHost(this.host)
+        } else {
+          this.ruleDirty = true
+        }
+      },
+    )
   }
 
   private resolveRuleKind(): RuleKind {
     if (this.host?.mode !== 'full') return 'flat'
-    const hasBevelFilter = this.hasBevelMask && this.bevelBackdropCss !== null && this.bevelBackdropCss !== 'none'
+    const hasBevelFilter = this.mapUrlsState.m && this.bevelBackdropCss !== null && this.bevelBackdropCss !== 'none'
     if (!hasBevelFilter) return 'flat'
     const hasInteriorFrost = this.backdropCss !== null && this.backdropCss !== 'none'
     return hasInteriorFrost ? 'dual' : 'crystal'
@@ -319,20 +252,23 @@ export class GlassLensSafariOverlay {
 
   private refreshRule(): void {
     this.ruleDirty = false
-    const { l, m, b } = this.mapUrlsState
+    if (!this.host) return
+    const { scope, mode } = this.host
     const kind = this.resolveRuleKind()
-    const bf = this.backdropCss
-    const bbf = this.bevelBackdropCss
-    const needsRule =
-      kind === 'dual'
-        ? true
-        : kind === 'crystal'
-          ? Boolean(l || m || b || (bbf && bbf !== 'none'))
-          : Boolean(l || b)
-    const nextRule = needsRule ? acquireRule(kind, l, m, b, bf, bbf) : null
-    const staleRule = this.rule
-    this.rule = nextRule
-    releaseRule(staleRule)
+    // CSS-only hosts own neither pseudo. Rim hosts only own ::after.
+    const l = mode === 'css' ? null : this.mapUrlsState.l
+    const b = mode === 'full' ? this.mapUrlsState.b : null
+    const m = kind === 'flat' ? null : this.mapUrlsState.m
+    const next = l || b || m ? acquireRule(
+      scope, kind, l, m, b,
+      kind === 'dual' ? this.backdropCss : null,
+      kind === 'flat' ? null : this.bevelBackdropCss,
+    ) : null
+    const previous = this.rule
+    this.rule = next
+    const removed = releaseRule(scope, previous)
+    // Commit both reference changes in one synchronous WebKit invalidation.
+    if (removed || (next !== previous && next?.refs === 1)) syncStyle(scope)
   }
 
   attach(
@@ -363,12 +299,12 @@ export class GlassLensSafariOverlay {
         ['-webkit-backdrop-filter', element.style.getPropertyValue('-webkit-backdrop-filter'), element.style.getPropertyPriority('-webkit-backdrop-filter')],
       ]
       element.setAttribute(SAFARI_HOST_ATTR, mode === 'css' ? 'css' : '1')
-      attachedHosts += 1
-      if (attachedHosts === 1 && ruleList.length === 0) syncStyle()
+      const scope = attachStyles(element)
       const prevInlineBoxShadow = element.style.getPropertyValue('box-shadow')
       const prevInlineBoxShadowPriority = element.style.getPropertyPriority('box-shadow')
       const computedShadow = computed?.boxShadow?.trim() ?? ''
       host = {
+        scope,
         element,
         mode,
         saved,
@@ -445,8 +381,8 @@ export class GlassLensSafariOverlay {
         : kind === 'dual'
           ? 'dual'
           : mode === 'full'
-            ? (this.hasBevelMask || this.hasBevelBg ? (this.hasLight ? 'full' : 'bevel') : (this.hasLight ? 'rim' : null))
-            : (this.hasLight ? 'rim' : null)
+            ? (this.mapUrlsState.m || this.mapUrlsState.b ? (this.mapUrlsState.l ? 'full' : 'bevel') : (this.mapUrlsState.l ? 'rim' : null))
+            : (this.mapUrlsState.l ? 'rim' : null)
     if (host.appliedMode !== activeMode) {
       if (activeMode) element.setAttribute(SAFARI_MODE_ATTR, activeMode)
       else element.removeAttribute(SAFARI_MODE_ATTR)
@@ -464,21 +400,16 @@ export class GlassLensSafariOverlay {
     element.removeAttribute(SAFARI_ID_ATTR)
     for (const [prop, value, priority] of host.saved) restoreProp(element, prop, value, priority)
     if (host.boxShadowSaved) restoreProp(element, 'box-shadow', host.prevInlineBoxShadow, host.prevInlineBoxShadowPriority)
-    attachedHosts = Math.max(0, attachedHosts - 1)
-    if (attachedHosts === 0 && ruleList.length === 0) syncStyle()
+    const { scope } = host
+    scope.hosts--
+    if (releaseRule(scope, this.rule) || !scope.hosts) syncStyle(scope)
+    this.rule = null
   }
 
   cancelPendingUpdate(): void {
     this.gen += 1
     this.options.baker.cancel(this.slot)
-    this.releasePending()
-  }
-
-  private releasePending(): void {
-    for (const leases of this.pending) {
-      for (const lease of leases) lease.release()
-    }
-    this.pending.clear()
+    this.maps.cancel()
   }
 
   dispose(): void {
@@ -486,9 +417,6 @@ export class GlassLensSafariOverlay {
     this.cancelPendingUpdate()
     this.disposed = true
     this.detach()
-    releaseRule(this.rule)
-    this.rule = null
-    for (const lease of this.leases) lease.release()
-    this.leases = []
+    this.maps.dispose()
   }
 }

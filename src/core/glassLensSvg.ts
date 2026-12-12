@@ -5,7 +5,8 @@ import {
   GLASS_FROST_SIGMA_PER_UNIT,
   type GlassParams,
 } from '../params.js'
-import { glassLensSlicedImage, type GlassLensSlices } from './glassLensSlices.js'
+import { glassLensSlicedImage } from './pieces.js'
+import type { GlassLensSlices } from './glassLensSlices.js'
 
 export interface GlassLensFilterInput {
   id: string
@@ -92,16 +93,37 @@ export function glassLensSafariBevelBackdrop(lens: GlassParams, saturation = 1):
   return `blur(${n(totalBlur)}px) saturate(${n(sat)}) contrast(${n(contrast)}) brightness(${n(bright)})`
 }
 
+// Use the same rounded scales for initial markup and live dispersion edits.
+function bendScales(maxOffset: number, dispersion: number, tent = true): number[] {
+  const aberration = dispersion * GLASS_DISPERSION_TO_ABERRATION
+  const scale = 2 * maxOffset
+  if (!(aberration >= 0.001)) return [n(scale)]
+  if (tent && aberration * maxOffset > TENT_DISPERSION_MIN_SEPARATION_PX) {
+    return TENT_TAPS.map(({ offset }) => n(scale * (1 + offset * aberration)))
+  }
+  return [n(scale * (1 + aberration / 2)), n(scale), n(scale * (1 - aberration / 2))]
+}
+
+export function patchDispersion(filter: SVGFilterElement, maxOffset: number, dispersion: number): boolean {
+  const scales = bendScales(maxOffset, dispersion)
+  const taps = filter.querySelectorAll('feDisplacementMap')
+  if (taps.length !== scales.length) return false
+  taps.forEach((tap, index) => {
+    const scale = String(scales[index])
+    if (tap.getAttribute('scale') !== scale) tap.setAttribute('scale', scale)
+  })
+  return true
+}
+
 function glassLensFilterMarkup(input: GlassLensFilterInput): string {
   const sigma = input.frost * GLASS_FROST_SIGMA_PER_UNIT
   const margin = input.margin ?? Math.ceil(sigma * 3 + input.maxOffset)
-  const aberration = input.dispersion * GLASS_DISPERSION_TO_ABERRATION
-  const scale = 2 * input.maxOffset
+  const scales = bendScales(input.maxOffset, input.dispersion, input.tentDispersion)
   const box = `x="${n(input.x)}" y="${n(input.y)}" width="${n(input.width)}" height="${n(input.height)}"`
   const region = `x="${n(input.x - margin)}" y="${n(input.y - margin)}" width="${n(input.width + 2 * margin)}" height="${n(input.height + 2 * margin)}"`
   const source = sigma > 0 ? 'frost' : 'SourceGraphic'
-  const bend = (channelScale: number, result: string) =>
-    `<feDisplacementMap in="${source}" in2="bend" scale="${n(channelScale)}" xChannelSelector="R" yChannelSelector="G" result="${result}"/>`
+  const bend = (index: number, result: string) =>
+    `<feDisplacementMap in="${source}" in2="bend" scale="${scales[index]}" xChannelSelector="R" yChannelSelector="G" result="${result}"/>`
   const only = (row: string, from: string, result: string) =>
     `<feColorMatrix in="${from}" type="matrix" values="${row} 0 0 0 1 0" result="${result}"/>`
   const image = (href: string, result: string) => input.slices
@@ -128,16 +150,15 @@ function glassLensFilterMarkup(input: GlassLensFilterInput): string {
       `<feColorMatrix in="bendRaw" type="matrix" values="${GREY_254_SLOPE} 0 0 0 0 0 0 0 ${ALPHA_HALF_PACK_SLOPE} ${ALPHA_HALF_PACK_INTERCEPT} 0 0 0 0 0 0 0 0 0 1" result="bend"/>`,
     )
   }
-  if (aberration >= 0.001) {
-    const useTent = input.tentDispersion !== false && aberration * input.maxOffset > TENT_DISPERSION_MIN_SEPARATION_PX
-    if (useTent) {
+  if (scales.length > 1) {
+    if (scales.length === TENT_TAPS.length) {
       let acc = ''
       TENT_TAPS.forEach((tap, idx) => {
         const dName = `t${idx}`
         const mName = `m${idx}`
         // Keep A=1 on every tap so Skia premultiplication never zeroes RGB.
         parts.push(
-          bend(scale * (1 + tap.offset * aberration), dName),
+          bend(idx, dName),
           `<feColorMatrix in="${dName}" type="matrix" values="${tap.r} 0 0 0 0 0 ${tap.g} 0 0 0 0 0 ${tap.b} 0 0 0 0 0 1 0" result="${mName}"/>`,
         )
         if (idx === 0) {
@@ -150,9 +171,9 @@ function glassLensFilterMarkup(input: GlassLensFilterInput): string {
       })
     } else {
       parts.push(
-        bend(scale * (1 + aberration / 2), 'bentRed'),
-        bend(scale, 'bentGreen'),
-        bend(scale * (1 - aberration / 2), 'bentBlue'),
+        bend(0, 'bentRed'),
+        bend(1, 'bentGreen'),
+        bend(2, 'bentBlue'),
         only('1 0 0 0 0 0 0 0 0 0 0 0 0 0 0', 'bentRed', 'red'),
         only('0 0 0 0 0 0 1 0 0 0 0 0 0 0 0', 'bentGreen', 'green'),
         only('0 0 0 0 0 0 0 0 0 0 0 0 1 0 0', 'bentBlue', 'blue'),
@@ -161,7 +182,7 @@ function glassLensFilterMarkup(input: GlassLensFilterInput): string {
       )
     }
   } else {
-    parts.push(bend(scale, 'lens'))
+    parts.push(bend(0, 'lens'))
   }
   let current = 'lens'
   if (input.lightHref && input.lightMax > 0) {
