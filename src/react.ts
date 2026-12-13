@@ -2,6 +2,7 @@
 
 import {
   createElement,
+  Fragment,
   forwardRef,
   useCallback,
   useEffect,
@@ -173,11 +174,20 @@ const GlassInner = forwardRef<HTMLElement, GlassProps<GlassElementTag>>(function
     }
   }, [hostElement, lensDisabled])
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Re-read CSS after React commits changes to author paint.
   useEffect(() => {
     if (!hostElement || lensDisabled) return
     if (handleRef.current) handleRef.current.update(lensOptions)
     else handleRef.current = mountGlassLens(hostElement, lensOptions)
-  }, [hostElement, lensDisabled, lensOptions])
+  }, [
+    hostElement,
+    lensDisabled,
+    lensOptions,
+    rest.className,
+    style?.background,
+    style?.backgroundColor,
+    style?.backgroundImage,
+  ])
 
   const mergedStyle = useMemo<CSSProperties | undefined>(() => {
     const autoRadius = formatRadiusStyle(radius, ellipse)
@@ -200,7 +210,12 @@ const GlassInner = forwardRef<HTMLElement, GlassProps<GlassElementTag>>(function
       ref: setRef,
       style: mergedStyle,
     },
-    children,
+    // Reconcile text as a node. React's direct textContent writes would also
+    // remove the inline renderer's sibling SVG layer when a label changes.
+    (backdrop || backdropScene || renderer === 'backdrop') &&
+      (typeof children === 'string' || typeof children === 'number' || typeof children === 'bigint')
+      ? createElement(Fragment, null, children)
+      : children,
   )
 })
 

@@ -28,7 +28,7 @@ import {
 import type { GlassParams } from './params.js'
 import { GLASS_PRESETS, isGlassPreset, resolveGlassParams, type GlassPreset } from './presets.js'
 
-import { lensRoot } from './core/lensRoot.js'
+import { lensRoot, nextResourceId } from './core/lensRoot.js'
 import { opticalKey } from './core/mapKey.js'
 import { canStretchAtlas } from './core/pieces.js'
 import { watchSize, whenNearViewport } from './core/visibility.js'
@@ -102,7 +102,6 @@ export interface GlassLensHandle {
 }
 
 let sharedBaker: GlassLensBaker | null = null
-let nextLensId = 1
 
 /** Return the lazy singleton `GlassLensBaker` shared across `mountGlassLens` calls. */
 export function getSharedGlassLensBaker(): GlassLensBaker {
@@ -224,7 +223,7 @@ export function mountGlassLens(
 ): GlassLensHandle {
   let opts = { ...initialOptions }
   let renderer = resolveRenderer(opts)
-  const defaultId = `glascii-lens-${nextLensId++}`
+  const defaultId = `glascii-lens-${nextResourceId()}`
   let disposed = false
   let mounted: GlassLensHandle | null = null
   let stopWaiting: (() => void) | null = null
@@ -368,11 +367,21 @@ function mountRenderer(
     written = lastTint = null
   }
 
-  function syncTint(): void {
+  let lastClass = element.className
+  let lastImage = style.backgroundImage
+  function syncTint(force: boolean): void {
     const current = style.getPropertyValue('background-color')
-    if (!backdropHost && current !== (written ?? originalColor)) {
-      originalColor = current
-      originalPriority = style.getPropertyPriority('background-color')
+    const changed = current !== (written ?? originalColor)
+    if (changed || force || lastClass !== element.className || lastImage !== style.backgroundImage) {
+      // Uncover class-based paint before reading it. Never undo a newer author write.
+      if (changed) {
+        originalColor = current
+        originalPriority = style.getPropertyPriority('background-color')
+      } else if (written !== null) {
+        restoreTint()
+      }
+      lastClass = element.className
+      lastImage = style.backgroundImage
       const computed = view?.getComputedStyle(element)
       authorColor = computed?.backgroundColor || style.backgroundColor
       authorImage = computed?.backgroundImage || style.backgroundImage
@@ -385,6 +394,11 @@ function mountRenderer(
         : null
     const tint = opts.tint === undefined ? preset : opts.tint
     if (backdropHost) {
+      // Own transparency here so the same restoration contract covers all renderers.
+      if (written === null) {
+        style.setProperty('background-color', 'transparent')
+        written = style.getPropertyValue('background-color')
+      }
       backdropHost.attach(element, tint ?? (hasColor ? authorColor : null))
     } else if (tint !== lastTint) {
       if (tint === null) restoreTint()
@@ -397,6 +411,7 @@ function mountRenderer(
   }
 
   let disposed = false
+  let needsMeasurement = false
   let installed: RenderState | null = null
   let pending: RenderState | null = null
   let backdropCss = ''
@@ -424,6 +439,7 @@ function mountRenderer(
 
   async function bake(force = false, box = measureBox()): Promise<boolean> {
     if (!host || disposed) return false
+    needsMeasurement = !box
     if (!box) {
       cancelPending()
       return false
@@ -448,7 +464,7 @@ function mountRenderer(
       innerShadows: safari ? undefined : opts.innerShadows,
     }
 
-    syncTint()
+    syncTint(force)
     safari?.attach(element, params, saturation, opts.orientation)
     backdropHost?.setSaturation(saturation)
     if (filter) {
@@ -513,13 +529,13 @@ function mountRenderer(
   const stopWatching = watchSize(element, () => {
     if (disposed) return
     const box = measureBox()
-    if (box && sameBox(pending ?? installed, box)) {
+    if (!needsMeasurement && box && sameBox(pending ?? installed, box)) {
       backdropHost?.syncBackdrop()
       return
     }
     // During an explicit gesture the CSS overlay follows the box at 100% size.
     // Keep its last complete maps until release instead of racing the encoder.
-    if (safari && opts.motion && box && installed && !pending) return
+    if (!needsMeasurement && safari && opts.motion && box && installed && !pending) return
     requestBake(box)
   })
 

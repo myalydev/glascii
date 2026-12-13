@@ -19,7 +19,8 @@ import { opticalKey } from './mapKey.js'
 import { resolveCssCornerRadii } from './cornerRadii.js'
 
 const BACKDROP_ATTR = 'data-glascii-backdrop'
-const WHITESPACE_RE = /\s+/
+const POSITION_TOKEN = /calc\([^)]*\)|[^\s]+/g
+const POSITION_TERMS = /^calc\(\s*(-?[\d.]+)(%|px)\s*([+-])\s*([\d.]+)(%|px)\s*\)$/
 
 const n = (value: number) => Number(value.toFixed(3))
 
@@ -48,6 +49,13 @@ function parsePositionAxis(token: string | undefined, containerDim: number, cont
   if (!token || token === 'center') return gap * 0.5
   if (token === 'left' || token === 'top') return 0
   if (token === 'right' || token === 'bottom') return gap
+  // Computed edge offsets such as right 15px serialize as calc(100% - 15px).
+  const calc = token.startsWith('calc(') && POSITION_TERMS.exec(token)
+  if (calc) {
+    const unit = (value: string | undefined, suffix: string | undefined) =>
+      Number(value) * (suffix === '%' ? gap / 100 : 1)
+    return unit(calc[1], calc[2]) + (calc[3] === '-' ? -1 : 1) * unit(calc[4], calc[5])
+  }
   if (token.endsWith('%')) {
     const pct = Number.parseFloat(token)
     return Number.isFinite(pct) ? gap * (pct / 100) : gap * 0.5
@@ -158,7 +166,7 @@ export function computeBackdropImageRect(input: BackdropRectInput): BackdropImag
     }
   }
 
-  const tokens = input.objectPosition.trim().split(WHITESPACE_RE)
+  const tokens = input.objectPosition.match(POSITION_TOKEN) ?? []
   const ox = parsePositionAxis(tokens[0], plateW, drawW)
   const oy = parsePositionAxis(tokens[1] ?? tokens[0], plateH, drawH)
 
@@ -687,6 +695,7 @@ export class GlassLensBackdropHost {
       ? `<g data-glascii-scene>${this.scene.renderMarkup(box.width, box.height, margin)}</g>`
       : ''
     // Atomic innerHTML swap guarantees WebKit parses <svg> fresh and invalidates its filter tree.
+    const previous = this.scene ? host.layer.firstChild : null
     host.layer.innerHTML =
       `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true" focusable="false" style="display:block;width:100%;height:100%;max-width:none;max-height:none;pointer-events:none;filter:none;transform:none">` +
       `<defs><clipPath id="${clipId}">${clipShape}</clipPath>${filterXml}</defs>` +
@@ -699,21 +708,30 @@ export class GlassLensBackdropHost {
       `<rect data-glascii-tint x="0" y="0" width="${w}" height="${h}" fill="${escapeXmlAttr(tintFill)}"/>` +
       '</g></svg>'
 
+    // Scene code may need a connected group to measure. Roll back the actual
+    // subtree before the pending image leases are released on a failed sync.
+    const group = host.layer.querySelector<SVGGElement>('[data-glascii-scene]')
+    if (this.scene && group) {
+      try {
+        this.scene.sync(group, box.width, box.height)
+      } catch (error) {
+        if (previous) host.layer.replaceChildren(previous)
+        else host.layer.replaceChildren()
+        throw error
+      }
+    }
     this.svgImageEl = host.layer.querySelector<SVGImageElement>('[data-glascii-img]')
     this.svgOverlayEl = host.layer.querySelector<SVGImageElement>('[data-glascii-overlay]')
     // Avoid reparsing and copying full image data URLs through the markup parser.
     this.svgImageEl?.setAttribute('href', href)
     this.svgOverlayEl?.setAttribute('href', overlayHref)
-    this.sceneGroupEl = host.layer.querySelector<SVGGElement>('[data-glascii-scene]')
+    this.sceneGroupEl = group
     this.tintRectEl = host.layer.querySelector<SVGRectElement>('[data-glascii-tint]')
     this.filterEl = host.layer.querySelector<SVGFilterElement>('filter')
     this.lastHref = href
     this.lastRect = bgRect
     this.lastOverlayHref = overlayHref
     this.lastOverlayRect = overlayRect
-    if (this.scene && this.sceneGroupEl) {
-      this.scene.sync(this.sceneGroupEl, box.width, box.height)
-    }
   }
 
   syncBackdrop(): void {
@@ -772,7 +790,10 @@ export class GlassLensBackdropHost {
     this.lastRect = null
     this.lastOverlayHref = ''
     this.lastOverlayRect = null
-    for (const [prop, value, priority] of host.saved) restoreProp(host.element, prop, value, priority)
+    for (const [prop, value, priority] of host.saved) {
+      if (prop === 'background-color' && host.element.style.backgroundColor !== 'transparent') continue
+      restoreProp(host.element, prop, value, priority)
+    }
   }
 
   dispose(): void {

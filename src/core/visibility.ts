@@ -10,6 +10,7 @@ interface Group {
 
 function sharedObserver(
   create: (view: Window & typeof globalThis, notify: (target: Element) => void) => Observer | null,
+  options?: ResizeObserverOptions,
 ) {
   const groups = new WeakMap<Document, Group>()
   return (element: HTMLElement, listener: Listener): (() => void) | null => {
@@ -41,7 +42,7 @@ function sharedObserver(
       listeners = new Set()
       targets.set(element, listeners)
       group.size++
-      observer.observe(element)
+      observer.observe(element, options)
     }
     listeners.add(listener)
     return () => {
@@ -66,9 +67,12 @@ export const whenNearViewport = sharedObserver((view, notify) => {
   )
 })
 
-export const watchSize = sharedObserver((view, notify) => {
-  if (!view.ResizeObserver) return null
-  return new view.ResizeObserver((entries) => {
-    for (const entry of entries) notify(entry.target)
-  })
-})
+export const watchSize = sharedObserver(
+  (view, notify) => {
+    if (!view.ResizeObserver) return null
+    return new view.ResizeObserver((entries) => {
+      for (const entry of entries) notify(entry.target)
+    })
+  },
+  { box: 'border-box' },
+)

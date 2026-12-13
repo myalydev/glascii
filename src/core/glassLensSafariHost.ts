@@ -5,7 +5,7 @@
 //   owns unmasked interior frost, ::after (z-index:-1) owns masked curved bevel backdrop-filter + rim.
 // All properties emit literal values via replaceSync() + adoptedStyleSheets reassignment for iOS WebKit reliability.
 
-import { lensRoot } from './lensRoot.js'
+import { lensRoot, nextResourceId } from './lensRoot.js'
 import type { GlassParams } from '../params.js'
 import type { GlassLensBaker } from './glassLensBakeQueue.js'
 import type { GlassLensFilterInput } from './glassLensFilterHost.js'
@@ -53,7 +53,6 @@ interface OverlayStyles {
 }
 
 const scopes = new WeakMap<Document | ShadowRoot, OverlayStyles>()
-let nextRule = 1
 let nextSlot = 1
 
 function attachStyles(element: HTMLElement): OverlayStyles {
@@ -122,7 +121,7 @@ function acquireRule(
   const key = [kind, light, mask, bevel, frost, edge].join('\0')
   let entry = scope.rules.get(key)
   if (!entry) {
-    const id = `glascii-s-${nextRule++}`
+    const id = `glascii-s-${nextResourceId()}`
     const selector = `[${SAFARI_ID_ATTR}="${id}"]`
     const rim = light ? `url("${light}")` : ''
     const bg = bevel ? `url("${bevel}")` : ''

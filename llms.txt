@@ -6,7 +6,7 @@
 - Agent skills: `npx skills add myalydev/glascii` (installs both `glascii` UI skill and `glascii-studio` creator motion/poster skill)
 - React: `import { Glass } from 'glascii'` (`'use client'`, SSR and Next.js App Router safe, React 18+ peer)
 - Vanilla DOM, Vue, Svelte, Solid, Astro: `import { mountGlassLens } from 'glascii/core'` (no React import)
-- Size: about 24 KB gzip for the full engine with React external and 0.68 KB for `glascii/params`. Zero runtime dependencies and no WebGL contexts.
+- Size: about 25.5 KB gzip for the full source build minified with esbuild and React external and 0.68 KB for `glascii/params`. Zero runtime dependencies and no WebGL contexts.
 
 ## Docs
 

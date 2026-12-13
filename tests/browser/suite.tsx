@@ -16,6 +16,69 @@ async function until(predicate: () => unknown) {
   }
 }
 
+async function checkRecovery(image: HTMLImageElement) {
+  const el = document.createElement('div')
+  el.style.cssText = 'width:320px;height:160px;box-sizing:content-box'
+  document.body.append(el)
+  let fail = false
+  let failures = 0
+  const lens = mountGlassLens(el, {
+    backdrop: image,
+    renderer: 'backdrop',
+    tint: 'green',
+    depth: 20,
+    backdropScene: {
+      renderMarkup: () => '<rect width="100" height="100"/>',
+      sync() {
+        if (fail) throw new Error('intentional sync error')
+      },
+    },
+    onBakeError: () => failures++,
+  })
+  await until(() => el.querySelector('feImage'))
+  const installed = el.querySelector('svg')
+  fail = true
+  lens.update({ depth: 39 })
+  await until(() => failures)
+  fail = false
+  lens.update({ depth: 20 })
+  check(installed && el.querySelector('svg') === installed, 'lost the installed scene')
+  const url = installed.querySelector('feImage')?.getAttribute('href')
+  check(url && (await fetch(url)).ok, 'released a visible map')
+  el.style.display = 'none'
+  lens.update({ tint: 'red', depth: 50 })
+  await new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  )
+  el.style.display = 'block'
+  await until(() => el.querySelector('[data-glascii-tint]')?.getAttribute('fill') === 'red')
+  el.style.padding = '15px'
+  await until(() => el.querySelector('svg')?.getAttribute('width') === '350')
+  el.style.backgroundColor = 'blue'
+  lens.update({ tint: undefined })
+  lens.dispose()
+  check(el.style.backgroundColor === 'blue', 'lost author paint')
+  el.remove()
+
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const show = (label: string) =>
+    root.render(
+      <Glass as="button" backdrop={image} renderer="backdrop" style={{ width: 200, height: 80 }}>
+        {label}
+      </Glass>,
+    )
+  show('Ready')
+  await until(() => container.querySelector('feImage'))
+  const layer = container.querySelector('[data-glascii-backdrop]')
+  show('Updated')
+  await until(() => container.textContent === 'Updated')
+  check(layer?.isConnected && layer.querySelector('filter'), 'React removed the inline lens')
+  root.unmount()
+  container.remove()
+}
+
 async function checkScopes(baker: GlassLensBaker) {
   const host = document.createElement('div')
   const frame = document.createElement('iframe')
@@ -269,6 +332,7 @@ async function exercise() {
   check(auto.renderer === originalRenderer, 'late image removal failed')
   auto.dispose()
 
+  await checkRecovery(image)
   await checkScopes(baker)
   await checkOverlayResize(el, baker)
   const sheet = document.createElement('style')
