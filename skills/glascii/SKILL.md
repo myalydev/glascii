@@ -17,7 +17,7 @@ npm i glascii
 | --- | --- | --- |
 | `glascii` | `<Glass>`, `mountGlassLens`, `GLASS_PRESETS`, parameter normalizers | **Required, 18+.** Ships `'use client'`; safe in Next.js App Router and SSR |
 | `glascii/react` | `<Glass>` only | Required, 18+ |
-| `glascii/core` | Full DOM runtime, presets and bakers. Source builds also provide `glascii/mount` and `glascii/worker` | No |
+| `glascii/core` | Full DOM runtime, presets and bakers. Version 0.1.3 also provides `glascii/mount` and `glascii/worker` | No |
 | `glascii/params` | `GLASS_DEFAULTS`, `normalizeGlassParams`, `parseGlassParams` | No |
 
 Importing `glascii` without React installed fails with `ERR_MODULE_NOT_FOUND`.
@@ -34,7 +34,7 @@ Pick a preset first, then override individual props (`<Glass preset="prism" fros
 
 ## Browser pipeline
 
-Read the active renderer from `lens.renderer`. In source builds, auto mode re-evaluates when the backdrop becomes available.
+Read the active renderer from `lens.renderer`. In 0.1.3, auto mode re-evaluates when the backdrop becomes available.
 
 | Engine | `lens.renderer` | What renders |
 | --- | --- | --- |
@@ -127,12 +127,12 @@ export function PhotoCard({ src, alt, children }: { src: string; alt: string; ch
 | `radius` | `number \| CornerRadii` | CSS `border-radius` | Uniform radius in px, `999` for pills, or per-corner radius object |
 | `cornerShape` | `'round' \| 'squircle' \| 'bevel'` | `'round'` | Circular arc, continuous superellipse squircle, or chamfered bevel |
 | `ellipse` | `boolean` | `false` | Uses an inscribed ellipse signed-distance field for circles and pills |
-| `lazy` | `boolean` | `false` | Source build. Start once within 256 CSS px of the viewport. Falls back to eager mounting without `IntersectionObserver` |
+| `lazy` | `boolean` | `false` | Start once within 256 CSS px of the viewport. Falls back to eager mounting without `IntersectionObserver` |
 | `sliceMaps` | `boolean` | `false` | Bakes an analytical 9-slice corner atlas for compatible live resizing |
 | `saturation` | `number` | `1` | CSS backdrop saturation multiplier |
 | `tint` | `string \| null` | preset tint | Surface tint color; pass `null` to disable tinting |
 | `backdrop` | `HTMLImageElement \| null` | `undefined` | Enables full inline-SVG refraction and dispersion in Safari and Firefox |
-| `motion` | `'lens' \| 'refraction' \| 'frost' \| null` | `null` | Gesture tier. The source build also reduces inline SVG work and defers CSS overlay resizing |
+| `motion` | `'lens' \| 'refraction' \| 'frost' \| null` | `null` | Gesture tier. Glascii also reduces inline SVG work and defers CSS overlay resizing |
 | `baker` | `GlassLensBaker` | shared singleton | Custom baker instance, including off-main-thread Web Worker bakers |
 | `as` | `keyof HTMLElementTagNameMap` | `'div'` | React only. Polymorphic host HTML tag |
 | `lensDisabled` | `boolean` | `false` | React only. Disables lens mounting without unmounting children (keeps native HTML `disabled` available on form controls) |
@@ -142,7 +142,7 @@ export function PhotoCard({ src, alt, children }: { src: string; alt: string; ch
 The default baker runs cooperatively on the main thread. For dozens of animated shapes, move baking to a Worker:
 
 ```ts
-// In source builds import the service from glascii/worker and the app APIs
+// In 0.1.3 import the service from glascii/worker and the app APIs
 // from glascii/mount. The following imports remain compatible with 0.1.2.
 // glass-worker.ts
 import { serveGlassLensBakes } from 'glascii/core'
@@ -156,7 +156,7 @@ const baker = createGlassLensBaker({
 mountGlassLens(element, { preset: 'clear', sliceMaps: true, baker })
 ```
 
-## Lists and interactions in the source build
+## Lists and interactions in 0.1.3
 
 Keep visible controls eager. Use `<Glass lazy>` or `lazy: true` for rows farther down a feed. The first intersection activates the lens permanently. A direct jump may arrive before the glass appears. Call `refresh()` to start a waiting imperative lens immediately.
 

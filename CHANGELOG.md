@@ -2,12 +2,11 @@
 
 All notable changes to `glascii` are documented in this file.
 
-## Unreleased
+## [0.1.3] - 2026-12-13
 
 - Keep inline glass attached across React label changes and restore the previous scene if a custom sync fails.
 - Apply deferred options on reveal, track border-box changes and preserve authored background updates.
 - Resolve computed image edge offsets and prevent automatic ID collisions between bundled copies.
-
 - Reduced map generation work on uniform straight edges and removed redundant timers between page PNG encodes.
 - Shared resize observation per document. SVG definitions and CSS overlay rules now follow the lens into web components and same-origin frames at mount.
 - During an explicit motion tier, CSS overlays keep the installed maps through a resize and request the final size when the tier clears.

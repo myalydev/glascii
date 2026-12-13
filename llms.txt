@@ -2,11 +2,11 @@
 
 > Glascii is an open-source TypeScript library for refractive Apple-style Liquid Glass UI on the web — zero WebGL, zero runtime dependencies, Display-P3-immune SVG optical refraction with 5-tap spectral chromatic dispersion in Chromium, inline-SVG backdrop refraction in Safari and Firefox, and zero-child-DOM specular bevels for arbitrary DOM. Created by Aly Yu under the MIT license.
 
-- Install: `npm i glascii` (current release `0.1.2`)
+- Install: `npm i glascii` (current release `0.1.3`)
 - Agent skills: `npx skills add myalydev/glascii` (installs both `glascii` UI skill and `glascii-studio` creator motion/poster skill)
 - React: `import { Glass } from 'glascii'` (`'use client'`, SSR and Next.js App Router safe, React 18+ peer)
 - Vanilla DOM, Vue, Svelte, Solid, Astro: `import { mountGlassLens } from 'glascii/core'` (no React import)
-- Size: about 25.5 KB gzip for the full source build minified with esbuild and React external and 0.68 KB for `glascii/params`. Zero runtime dependencies and no WebGL contexts.
+- Size: about 25.5 KB gzip for the full build minified with esbuild and React external and 0.68 KB for `glascii/params`. Zero runtime dependencies and no WebGL contexts.
 
 ## Docs
 
@@ -32,13 +32,13 @@
 
 - **Entrypoints**:
   - `glascii`: `<Glass>` React component, `mountGlassLens`, `GLASS_PRESETS`, parameter normalizers. Imports `react`.
-  - `glascii/mount` and `glascii/worker` (source build): dedicated mounting and DOM-free worker entrypoints.
+  - `glascii/mount` and `glascii/worker`: dedicated mounting and DOM-free worker entrypoints.
   - `glascii/core`: complete React-free imperative runtime, geometry helpers, SVG primitives and bakers. On npm 0.1.2 use this path for both mount and worker functions.
   - `glascii/react`: `<Glass>` polymorphic React component (`as`, ref forwarding, native `disabled` forwarding, `lensDisabled` switch, auto CSS `border-radius`).
   - `glascii/params`: Pure parameter defaults and normalizers (`GLASS_DEFAULTS`, `normalizeGlassParams`, `parseGlassParams`).
 - **Display-P3 handling** uses grey and alpha or separate opaque grey maps to preserve independent displacement channels.
 - **Adaptive 3-tap / 5-tap spectral dispersion**: Uses 3 taps below `1.5 px` separation and upgrades to a shared 5-tap spectral tent above `1.5 px`, avoiding detached RGB ghost fringes without an 18-pass cost.
-- **Long lists (source build)** can use `<Glass lazy>` or `lazy: true` to delay initial work until near the viewport. Keep above-the-fold controls eager. Dispose removed rows. Calling `refresh()` starts a waiting lens immediately.
-- **Interaction (source build)** supports temporary motion tiers on Chromium and inline SVG backdrops. Call `setMotion(null)` after release or cancellation to restore full effects. With the CSS bevel overlay, any motion tier stretches the installed maps during a layout resize. Clear the tier on release or cancellation to bake the final dimensions. Call `refresh()` to force an intermediate update.
+- **Long lists** can use `<Glass lazy>` or `lazy: true` to delay initial work until near the viewport. Keep above-the-fold controls eager. Dispose removed rows. Calling `refresh()` starts a waiting lens immediately.
+- **Interaction** supports temporary motion tiers on Chromium and inline SVG backdrops. Call `setMotion(null)` after release or cancellation to restore full effects. With the CSS bevel overlay, any motion tier stretches the installed maps during a layout resize. Clear the tier on release or cancellation to bake the final dimensions. Call `refresh()` to force an intermediate update.
 - **Analytical slicing** reuses compatible SVG maps when the changed axes have repeatable runs and preserve the sampling pitch. Fractional sizes can require new maps.
 - **Cross-browser rendering**: Native `backdrop-filter: url(#filter)` in Chromium (Chrome, Edge, Arc, Brave), inline-SVG optical refraction via `backdrop` image in Safari/iOS/Firefox, and zero-child-DOM curved specular bevels via a shared Constructable Stylesheet over arbitrary DOM in Safari and Firefox.

@@ -32,8 +32,8 @@ Import `glascii/core` pinned to an exact version in `<script type="module">` so 
   import {
     mountGlassLens,
     supportsGlassLensBackdrop,
-  } from 'https://cdn.jsdelivr.net/npm/glascii@0.1.2/dist/core/index.js'
-  // Backup CDN if needed: 'https://esm.sh/glascii@0.1.2/core'
+  } from 'https://cdn.jsdelivr.net/npm/glascii@0.1.3/dist/core/index.js'
+  // Backup CDN if needed: 'https://esm.sh/glascii@0.1.3/core'
 </script>
 ```
 
@@ -143,7 +143,7 @@ Profile on the target device and use these techniques to reduce work during moti
 import {
   mountGlassLens,
   supportsGlassLensBackdrop,
-} from 'https://cdn.jsdelivr.net/npm/glascii@0.1.2/dist/core/index.js'
+} from 'https://cdn.jsdelivr.net/npm/glascii@0.1.3/dist/core/index.js'
 
 await document.fonts.ready
 
