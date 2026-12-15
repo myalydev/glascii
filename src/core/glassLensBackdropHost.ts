@@ -16,6 +16,7 @@ import type { GlassLensSlices } from './glassLensSlices.js'
 import { glassLensFilterVariantMarkup, patchDispersion, type GlassLensMotionTier } from './glassLensSvg.js'
 
 import { opticalKey } from './mapKey.js'
+import { InlineStyles } from './inlineStyles.js'
 import { resolveCssCornerRadii } from './cornerRadii.js'
 
 const BACKDROP_ATTR = 'data-glascii-backdrop'
@@ -257,11 +258,6 @@ function resolveNaturalSize(img: HTMLImageElement): { readonly w: number; readon
   }
 }
 
-function restoreProp(el: HTMLElement, prop: string, value: string, priority: string): void {
-  if (value) el.style.setProperty(prop, value, priority)
-  else el.style.removeProperty(prop)
-}
-
 export interface GlassLensBackdropOptions {
   readonly baker: GlassLensBaker
   readonly mapUrls: GlassLensMapUrls
@@ -275,7 +271,7 @@ export interface GlassLensBackdropOptions {
 interface HostState {
   readonly element: HTMLElement
   readonly layer: HTMLSpanElement
-  readonly saved: readonly [prop: string, value: string, priority: string][]
+  readonly styles: InlineStyles
 }
 
 interface LiveBox {
@@ -356,22 +352,11 @@ export class GlassLensBackdropHost {
       } else if (this.tint === null && computed && !isTransparentColor(computed.backgroundColor)) {
         this.tint = computed.backgroundColor
       }
-      const saved: [string, string, string][] = [
-        ['backdrop-filter', element.style.getPropertyValue('backdrop-filter'), element.style.getPropertyPriority('backdrop-filter')],
-        ['-webkit-backdrop-filter', element.style.getPropertyValue('-webkit-backdrop-filter'), element.style.getPropertyPriority('-webkit-backdrop-filter')],
-        ['background-color', element.style.getPropertyValue('background-color'), element.style.getPropertyPriority('background-color')],
-      ]
-      if (computed?.position === 'static') {
-        saved.push(['position', element.style.getPropertyValue('position'), element.style.getPropertyPriority('position')])
-        element.style.setProperty('position', 'relative')
-      }
-      if (!computed || computed.zIndex === 'auto') {
-        saved.push(['z-index', element.style.getPropertyValue('z-index'), element.style.getPropertyPriority('z-index')])
-        element.style.setProperty('z-index', '0')
-      }
-      element.style.setProperty('-webkit-backdrop-filter', 'none')
-      element.style.setProperty('backdrop-filter', 'none')
-      element.style.setProperty('background-color', 'transparent')
+      const styles = new InlineStyles(element.style)
+      if (computed?.position === 'static') styles.set('position', 'relative')
+      if (!computed || computed.zIndex === 'auto') styles.set('z-index', '0')
+      styles.setBackdrop('none')
+      styles.set('background-color', 'transparent')
 
       const layer = element.ownerDocument.createElement('span')
       layer.setAttribute(BACKDROP_ATTR, 'true')
@@ -379,7 +364,7 @@ export class GlassLensBackdropHost {
       layer.style.cssText =
         'position:absolute;inset:0;z-index:-1;display:block;border-radius:inherit;overflow:hidden;pointer-events:none'
       element.prepend(layer)
-      this.host = { element, layer, saved }
+      this.host = { element, layer, styles }
       this.backdrop?.addEventListener('load', this.onBackdropLoad, { passive: true })
       if (this.baked) this.renderSvg()
     } else if (tint !== undefined) {
@@ -408,8 +393,9 @@ export class GlassLensBackdropHost {
 
   setScene(scene: GlassLensBackdropScene | null): void {
     if (this.disposed || scene === this.scene) return
+    // Commit the callback only after the candidate markup and its first sync succeed.
+    if (this.baked && this.host) this.renderSvg(scene)
     this.scene = scene
-    if (this.baked && this.host) this.renderSvg()
   }
 
   setActive(active: boolean): void {
@@ -625,7 +611,7 @@ export class GlassLensBackdropHost {
     return { bg, overlay: overlayRect }
   }
 
-  private renderSvg(): void {
+  private renderSvg(scene = this.scene): void {
     const host = this.host
     const baked = this.baked
     const box = this.activeBox()
@@ -691,11 +677,11 @@ export class GlassLensBackdropHost {
       overlayHref && overlayRect
         ? `<image data-glascii-overlay x="${n(overlayRect.x)}" y="${n(overlayRect.y)}" width="${n(overlayRect.width)}" height="${n(overlayRect.height)}" preserveAspectRatio="none"/>`
         : ''
-    const sceneMarkup = this.scene
-      ? `<g data-glascii-scene>${this.scene.renderMarkup(box.width, box.height, margin)}</g>`
+    const sceneMarkup = scene
+      ? `<g data-glascii-scene>${scene.renderMarkup(box.width, box.height, margin)}</g>`
       : ''
     // Atomic innerHTML swap guarantees WebKit parses <svg> fresh and invalidates its filter tree.
-    const previous = this.scene ? host.layer.firstChild : null
+    const previous = scene ? host.layer.firstChild : null
     host.layer.innerHTML =
       `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true" focusable="false" style="display:block;width:100%;height:100%;max-width:none;max-height:none;pointer-events:none;filter:none;transform:none">` +
       `<defs><clipPath id="${clipId}">${clipShape}</clipPath>${filterXml}</defs>` +
@@ -711,9 +697,9 @@ export class GlassLensBackdropHost {
     // Scene code may need a connected group to measure. Roll back the actual
     // subtree before the pending image leases are released on a failed sync.
     const group = host.layer.querySelector<SVGGElement>('[data-glascii-scene]')
-    if (this.scene && group) {
+    if (scene && group) {
       try {
-        this.scene.sync(group, box.width, box.height)
+        scene.sync(group, box.width, box.height)
       } catch (error) {
         if (previous) host.layer.replaceChildren(previous)
         else host.layer.replaceChildren()
@@ -790,10 +776,7 @@ export class GlassLensBackdropHost {
     this.lastRect = null
     this.lastOverlayHref = ''
     this.lastOverlayRect = null
-    for (const [prop, value, priority] of host.saved) {
-      if (prop === 'background-color' && host.element.style.backgroundColor !== 'transparent') continue
-      restoreProp(host.element, prop, value, priority)
-    }
+    host.styles.restoreAll()
   }
 
   dispose(): void {

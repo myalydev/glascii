@@ -28,6 +28,7 @@ import {
 import type { GlassParams } from './params.js'
 import { GLASS_PRESETS, isGlassPreset, resolveGlassParams, type GlassPreset } from './presets.js'
 
+import { InlineStyles } from './core/inlineStyles.js'
 import { lensRoot, nextResourceId } from './core/lensRoot.js'
 import { opticalKey } from './core/mapKey.js'
 import { canStretchAtlas } from './core/pieces.js'
@@ -178,21 +179,6 @@ function isTransparentCssColor(value: string | null | undefined): boolean {
   )
 }
 
-function setBackdropCss(element: HTMLElement, css: string): void {
-  element.style.setProperty('backdrop-filter', css)
-  element.style.setProperty('-webkit-backdrop-filter', css)
-}
-
-function restoreInlineProp(
-  element: HTMLElement,
-  prop: string,
-  value: string,
-  priority: string,
-): void {
-  if (value) element.style.setProperty(prop, value, priority)
-  else element.style.removeProperty(prop)
-}
-
 interface RenderState {
   width: number
   height: number
@@ -341,51 +327,30 @@ function mountRenderer(
 
   if (opts.motion) setMotion(opts.motion)
 
-  const savedBackdrop: [string, string] = [
-    element.style.getPropertyValue('backdrop-filter'),
-    element.style.getPropertyPriority('backdrop-filter'),
-  ]
-  const savedWebkitBackdrop: [string, string] = [
-    element.style.getPropertyValue('-webkit-backdrop-filter'),
-    element.style.getPropertyPriority('-webkit-backdrop-filter'),
-  ]
   // Remember author styles before the overlay or our own tint can affect a computed read.
   const style = element.style
+  const styles = new InlineStyles(style)
   const view = element.ownerDocument.defaultView
   const initialStyle = view?.getComputedStyle(element)
-  let originalColor = style.getPropertyValue('background-color')
-  let originalPriority = style.getPropertyPriority('background-color')
+  let lastColor = style.getPropertyValue('background-color')
+  let lastPriority = style.getPropertyPriority('background-color')
   let authorColor = initialStyle?.backgroundColor || style.backgroundColor
   let authorImage = initialStyle?.backgroundImage || style.backgroundImage
-  let written: string | null = null
-  let lastTint: string | null = null
-
-  const restoreTint = () => {
-    if (written !== null && style.getPropertyValue('background-color') === written) {
-      restoreInlineProp(element, 'background-color', originalColor, originalPriority)
-    }
-    written = lastTint = null
-  }
 
   let lastClass = element.className
   let lastImage = style.backgroundImage
   function syncTint(force: boolean): void {
-    const current = style.getPropertyValue('background-color')
-    const changed = current !== (written ?? originalColor)
+    const changed =
+      style.getPropertyValue('background-color') !== lastColor ||
+      style.getPropertyPriority('background-color') !== lastPriority
     if (changed || force || lastClass !== element.className || lastImage !== style.backgroundImage) {
       // Uncover class-based paint before reading it. Never undo a newer author write.
-      if (changed) {
-        originalColor = current
-        originalPriority = style.getPropertyPriority('background-color')
-      } else if (written !== null) {
-        restoreTint()
-      }
+      styles.restore('background-color')
       lastClass = element.className
       lastImage = style.backgroundImage
       const computed = view?.getComputedStyle(element)
       authorColor = computed?.backgroundColor || style.backgroundColor
       authorImage = computed?.backgroundImage || style.backgroundImage
-      written = lastTint = null
     }
     const hasColor = !isTransparentCssColor(authorColor)
     const preset =
@@ -395,19 +360,15 @@ function mountRenderer(
     const tint = opts.tint === undefined ? preset : opts.tint
     if (backdropHost) {
       // Own transparency here so the same restoration contract covers all renderers.
-      if (written === null) {
-        style.setProperty('background-color', 'transparent')
-        written = style.getPropertyValue('background-color')
-      }
+      styles.set('background-color', 'transparent')
       backdropHost.attach(element, tint ?? (hasColor ? authorColor : null))
-    } else if (tint !== lastTint) {
-      if (tint === null) restoreTint()
-      else {
-        style.setProperty('background-color', tint)
-        written = style.getPropertyValue('background-color')
-        lastTint = tint
-      }
+    } else if (tint === null) {
+      styles.restore('background-color')
+    } else {
+      styles.set('background-color', tint)
     }
+    lastColor = style.getPropertyValue('background-color')
+    lastPriority = style.getPropertyPriority('background-color')
   }
 
   let disposed = false
@@ -464,15 +425,23 @@ function mountRenderer(
       innerShadows: safari ? undefined : opts.innerShadows,
     }
 
+    // These setters may run user scene code. Keep them inside the same error and
+    // retry path as map generation, including an explicit refresh after failure.
+    if (backdropHost) {
+      backdropHost.setScene(opts.backdropScene ?? null)
+      backdropHost.setBackdrop(opts.backdrop ?? null)
+      backdropHost.setOverlay(opts.backdropOverlay ?? null)
+      backdropHost.setMotion(opts.motion ?? null)
+      backdropHost.setSaturation(saturation)
+    }
     syncTint(force)
     safari?.attach(element, params, saturation, opts.orientation)
-    backdropHost?.setSaturation(saturation)
     if (filter) {
       const css = installed
         ? glassLensBackdrop(id, params, saturation)
         : glassLensFallbackBackdrop(params, saturation)
       if (css !== backdropCss) {
-        setBackdropCss(element, css)
+        styles.setBackdrop(css)
         backdropCss = css
       }
     }
@@ -507,7 +476,7 @@ function mountRenderer(
       if (filter) {
         liveStretch?.reset()
         backdropCss = glassLensBackdrop(id, latest, readSaturation())
-        setBackdropCss(element, backdropCss)
+        styles.setBackdrop(backdropCss)
       }
       return true
     } catch (error) {
@@ -548,12 +517,7 @@ function mountRenderer(
       if (disposed) return
       const previous = opts
       opts = next
-      if (previous.motion !== opts.motion) setMotion(opts.motion ?? null)
-      if (backdropHost) {
-        backdropHost.setBackdrop(opts.backdrop ?? null)
-        backdropHost.setOverlay(opts.backdropOverlay ?? null)
-        backdropHost.setScene(opts.backdropScene ?? null)
-      }
+      if (filter && previous.motion !== opts.motion) setMotion(opts.motion ?? null)
       requestBake()
     },
     refresh() {
@@ -572,23 +536,8 @@ function mountRenderer(
       disposed = true
       pending = null
       stopWatching?.()
-      if (filter) {
-        filter.dispose()
-        restoreInlineProp(element, 'backdrop-filter', savedBackdrop[0], savedBackdrop[1])
-        restoreInlineProp(
-          element,
-          '-webkit-backdrop-filter',
-          savedWebkitBackdrop[0],
-          savedWebkitBackdrop[1],
-        )
-      }
-      if (backdropHost) {
-        backdropHost.dispose()
-      }
-      if (safari) {
-        safari.dispose()
-      }
-      restoreTint()
+      host?.dispose()
+      styles.restoreAll()
     },
   }
 }

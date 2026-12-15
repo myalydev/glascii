@@ -6,6 +6,7 @@
 // All properties emit literal values via replaceSync() + adoptedStyleSheets reassignment for iOS WebKit reliability.
 
 import { lensRoot, nextResourceId } from './lensRoot.js'
+import { InlineStyles } from './inlineStyles.js'
 import type { GlassParams } from '../params.js'
 import type { GlassLensBaker } from './glassLensBakeQueue.js'
 import type { GlassLensFilterInput } from './glassLensFilterHost.js'
@@ -168,20 +169,10 @@ interface HostRestore {
   readonly scope: OverlayStyles
   readonly element: HTMLElement
   readonly mode: GlassLensSafariMode
-  readonly saved: readonly [prop: string, value: string, priority: string][]
-  boxShadowSaved: boolean
-  readonly prevInlineBoxShadow: string
-  readonly prevInlineBoxShadowPriority: string
+  readonly styles: InlineStyles
   readonly baseBoxShadow: string
   appliedRuleId: string | null
   appliedMode: string | null
-  appliedBackdrop: string | null
-  appliedBoxShadow: string | null
-}
-
-function restoreProp(el: HTMLElement, prop: string, value: string, priority: string): void {
-  if (value) el.style.setProperty(prop, value, priority)
-  else el.style.removeProperty(prop)
 }
 
 export class GlassLensSafariOverlay {
@@ -293,28 +284,18 @@ export class GlassLensSafariOverlay {
       if (view && computed && !scrollable && !unanchorable && pseudoFree(element, view, '::after')) {
         mode = pseudoFree(element, view, '::before') ? 'full' : 'rim'
       }
-      const saved: [string, string, string][] = [
-        ['backdrop-filter', element.style.getPropertyValue('backdrop-filter'), element.style.getPropertyPriority('backdrop-filter')],
-        ['-webkit-backdrop-filter', element.style.getPropertyValue('-webkit-backdrop-filter'), element.style.getPropertyPriority('-webkit-backdrop-filter')],
-      ]
       element.setAttribute(SAFARI_HOST_ATTR, mode === 'css' ? 'css' : '1')
       const scope = attachStyles(element)
       const prevInlineBoxShadow = element.style.getPropertyValue('box-shadow')
-      const prevInlineBoxShadowPriority = element.style.getPropertyPriority('box-shadow')
       const computedShadow = computed?.boxShadow?.trim() ?? ''
       host = {
         scope,
         element,
         mode,
-        saved,
-        boxShadowSaved: false,
-        prevInlineBoxShadow,
-        prevInlineBoxShadowPriority,
+        styles: new InlineStyles(element.style),
         baseBoxShadow: computedShadow && computedShadow !== 'none' ? computedShadow : prevInlineBoxShadow.trim(),
         appliedRuleId: null,
         appliedMode: null,
-        appliedBackdrop: null,
-        appliedBoxShadow: null,
       }
       this.host = host
       this.ruleDirty = true
@@ -331,15 +312,9 @@ export class GlassLensSafariOverlay {
       if (rim) {
         const base = host.baseBoxShadow
         const nextShadow = base && base !== 'none' ? `${rim},${base}` : rim
-        if (host.appliedBoxShadow !== nextShadow) {
-          element.style.setProperty('box-shadow', nextShadow)
-          host.appliedBoxShadow = nextShadow
-        }
-        host.boxShadowSaved = true
-      } else if (host.boxShadowSaved) {
-        restoreProp(element, 'box-shadow', host.prevInlineBoxShadow, host.prevInlineBoxShadowPriority)
-        host.boxShadowSaved = false
-        host.appliedBoxShadow = null
+        host.styles.set('box-shadow', nextShadow)
+      } else {
+        host.styles.restore('box-shadow')
       }
     }
     this.syncHost(host)
@@ -350,15 +325,7 @@ export class GlassLensSafariOverlay {
     const kind = this.resolveRuleKind()
     // Keep host backdrop-filter:none in crystal & dual modes so host never creates a Backdrop Root.
     const hostBf = kind === 'flat' ? (this.backdropCss ?? 'none') : 'none'
-    if (
-      host.appliedBackdrop !== hostBf ||
-      element.style.getPropertyValue('backdrop-filter') !== hostBf ||
-      element.style.getPropertyValue('-webkit-backdrop-filter') !== hostBf
-    ) {
-      element.style.setProperty('-webkit-backdrop-filter', hostBf, 'important')
-      element.style.setProperty('backdrop-filter', hostBf, 'important')
-      host.appliedBackdrop = hostBf
-    }
+    host.styles.setBackdrop(hostBf, 'important')
     if (!this.rule) {
       if (host.appliedMode !== null) {
         element.removeAttribute(SAFARI_MODE_ATTR)
@@ -397,8 +364,7 @@ export class GlassLensSafariOverlay {
     element.removeAttribute(SAFARI_HOST_ATTR)
     element.removeAttribute(SAFARI_MODE_ATTR)
     element.removeAttribute(SAFARI_ID_ATTR)
-    for (const [prop, value, priority] of host.saved) restoreProp(element, prop, value, priority)
-    if (host.boxShadowSaved) restoreProp(element, 'box-shadow', host.prevInlineBoxShadow, host.prevInlineBoxShadowPriority)
+    host.styles.restoreAll()
     const { scope } = host
     scope.hosts--
     if (releaseRule(scope, this.rule) || !scope.hosts) syncStyle(scope)

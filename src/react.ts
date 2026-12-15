@@ -11,7 +11,6 @@ import {
   useState,
   type ComponentPropsWithoutRef,
   type CSSProperties,
-  type ForwardedRef,
   type ReactElement,
   type Ref,
 } from 'react'
@@ -36,15 +35,6 @@ export type GlassProps<T extends GlassElementTag = 'div'> = GlassOwnProps & {
   readonly as?: T
   readonly ref?: Ref<HTMLElementTagNameMap[T]>
 } & Omit<ComponentPropsWithoutRef<T>, keyof GlassOwnProps | 'as' | 'ref'>
-
-function assignRef<T>(ref: ForwardedRef<T> | undefined, value: T | null): void {
-  if (!ref) return
-  if (typeof ref === 'function') {
-    ref(value)
-    return
-  }
-  ref.current = value
-}
 
 function formatRadiusStyle(
   radius: GlassRadius | undefined,
@@ -174,7 +164,7 @@ const GlassInner = forwardRef<HTMLElement, GlassProps<GlassElementTag>>(function
     }
   }, [hostElement, lensDisabled])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Re-read CSS after React commits changes to author paint.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: React can change paint or corner radii without a resize.
   useEffect(() => {
     if (!hostElement || lensDisabled) return
     if (handleRef.current) handleRef.current.update(lensOptions)
@@ -187,6 +177,15 @@ const GlassInner = forwardRef<HTMLElement, GlassProps<GlassElementTag>>(function
     style?.background,
     style?.backgroundColor,
     style?.backgroundImage,
+    style?.borderRadius,
+    style?.borderTopLeftRadius,
+    style?.borderTopRightRadius,
+    style?.borderBottomLeftRadius,
+    style?.borderBottomRightRadius,
+    style?.borderStartStartRadius,
+    style?.borderStartEndRadius,
+    style?.borderEndStartRadius,
+    style?.borderEndEndRadius,
   ])
 
   const mergedStyle = useMemo<CSSProperties | undefined>(() => {
@@ -198,7 +197,19 @@ const GlassInner = forwardRef<HTMLElement, GlassProps<GlassElementTag>>(function
   const setRef = useCallback(
     (node: HTMLElement | null) => {
       setHostElement(node)
-      assignRef(forwardedRef, node)
+      if (typeof forwardedRef === 'function') {
+        // ForwardedRef types the result as void, but React 19 refs can return cleanup.
+        const cleanup: unknown = forwardedRef(node)
+        if (typeof cleanup === 'function') {
+          return () => {
+            setHostElement(null)
+            cleanup()
+          }
+        }
+      } else if (forwardedRef) {
+        forwardedRef.current = node
+      }
+      return undefined
     },
     [forwardedRef],
   )

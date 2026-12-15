@@ -1,4 +1,5 @@
-import { StrictMode } from 'react'
+import { createRef, StrictMode, type CSSProperties, type Ref } from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { Glass } from '../../src/react.js'
 import { createGlassLensBaker, mountGlassLens } from '../../src/browser.js'
@@ -16,12 +17,72 @@ async function until(predicate: () => unknown) {
   }
 }
 
+function checkReactRefs() {
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(container)
+  const events: string[] = []
+  const callback = (node: HTMLButtonElement | null) => {
+    events.push(node ? 'attach' : 'null')
+    return () => {
+      events.push('cleanup')
+    }
+  }
+  const object = createRef<HTMLButtonElement>()
+  const legacy = (node: HTMLButtonElement | null) => {
+    events.push(node ? 'legacy attach' : 'legacy null')
+  }
+  const show = (ref: Ref<HTMLButtonElement>) =>
+    flushSync(() => root.render(<Glass as="button" lensDisabled ref={ref} />))
+  show(callback)
+  show(object)
+  check(object.current === container.firstElementChild, 'object ref missed the host')
+  show(legacy)
+  check(object.current === null, 'replaced object ref still held the host')
+  show(callback)
+  root.unmount()
+  container.remove()
+  check(
+    events.join() === 'attach,cleanup,legacy attach,legacy null,attach,cleanup',
+    `unexpected ref lifecycle: ${events.join()}`,
+  )
+}
+
+async function checkReactCorners() {
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(container)
+  const base = createGlassLensBaker()
+  let topLeft = -1
+  const baker: GlassLensBaker = {
+    ...base,
+    bake(...args) {
+      topLeft = args[1].corners.topLeft
+      return base.bake(...args)
+    },
+  }
+  const show = (style: CSSProperties) =>
+    root.render(<Glass renderer="svg" baker={baker} style={{ width: 160, height: 80, ...style }} />)
+  show({ borderRadius: 4 })
+  await until(() => topLeft === 4 && document.querySelector('filter'))
+  show({ borderRadius: 32 })
+  await until(() => topLeft === 32)
+  show({ borderTopLeftRadius: 12 })
+  await until(() => topLeft === 12)
+  show({ borderTopLeftRadius: 8 })
+  await until(() => topLeft === 8)
+  show({})
+  await until(() => topLeft === 0)
+  root.unmount()
+  container.remove()
+  base.dispose()
+}
+
 async function checkRecovery(image: HTMLImageElement) {
   const el = document.createElement('div')
   el.style.cssText = 'width:320px;height:160px;box-sizing:content-box'
   document.body.append(el)
   let fail = false
-  let failures = 0
+  const failures: unknown[] = []
+  let syncs = 0
   const lens = mountGlassLens(el, {
     backdrop: image,
     renderer: 'backdrop',
@@ -31,20 +92,46 @@ async function checkRecovery(image: HTMLImageElement) {
       renderMarkup: () => '<rect width="100" height="100"/>',
       sync() {
         if (fail) throw new Error('intentional sync error')
+        syncs++
       },
     },
-    onBakeError: () => failures++,
+    onBakeError: (error) => failures.push(error),
   })
   await until(() => el.querySelector('feImage'))
   const installed = el.querySelector('svg')
   fail = true
   lens.update({ depth: 39 })
-  await until(() => failures)
+  await until(() => failures.length)
   fail = false
   lens.update({ depth: 20 })
   check(installed && el.querySelector('svg') === installed, 'lost the installed scene')
   const url = installed.querySelector('feImage')?.getAttribute('href')
   check(url && (await fetch(url)).ok, 'released a visible map')
+
+  const replacementError = new Error('replacement failed')
+  let replacementFails = true
+  lens.update({
+    backdropScene: {
+      renderMarkup: () => '<circle r="20"/>',
+      sync() {
+        if (replacementFails) throw replacementError
+      },
+    },
+  })
+  await until(() => failures.includes(replacementError))
+  check(el.querySelector('svg') === installed, 'failed replacement removed the working scene')
+  const before = syncs
+  lens.syncBackdrop()
+  check(syncs === before + 1, 'failed replacement displaced the working sync callback')
+  const rejected = await lens.refresh().catch((error) => error)
+  check(
+    rejected === replacementError && failures.length === 2,
+    'refresh must reject only its caller',
+  )
+  replacementFails = false
+  check(await lens.refresh(), 'failed replacement could not retry')
+  check(el.querySelector('[data-glascii-scene] circle'), 'retry did not install the new scene')
+
   el.style.display = 'none'
   lens.update({ tint: 'red', depth: 50 })
   await new Promise<void>((resolve) =>
@@ -77,6 +164,53 @@ async function checkRecovery(image: HTMLImageElement) {
   check(layer?.isConnected && layer.querySelector('filter'), 'React removed the inline lens')
   root.unmount()
   container.remove()
+}
+
+async function checkStyleRestoration(image: HTMLImageElement) {
+  for (const renderer of ['svg', 'backdrop', 'safari'] as const) {
+    const el = document.body.appendChild(document.createElement('div'))
+    const style = el.style
+    style.cssText = 'width:160px;height:80px;backdrop-filter:blur(2px) !important'
+    const mount = () => mountGlassLens(el, { renderer, backdrop: image })
+    const prop = 'backdrop-filter'
+    const expectFilter = (value: string, priority: string) => {
+      check(style.getPropertyValue(prop) === value, `${renderer} lost ${value}`)
+      check(style.getPropertyPriority(prop) === priority, `${renderer} lost the filter priority`)
+    }
+    const first = mount()
+    await first.refresh()
+    first.dispose()
+    expectFilter('blur(2px)', 'important')
+
+    const second = mount()
+    await second.refresh()
+    style.setProperty(prop, 'blur(7px)', 'important')
+    style.setProperty('-webkit-backdrop-filter', 'blur(7px)', 'important')
+    style.position = 'absolute'
+    style.zIndex = '5'
+    second.dispose()
+    expectFilter('blur(7px)', 'important')
+    if (CSS.supports('-webkit-backdrop-filter', 'blur(7px)')) {
+      check(style.getPropertyValue('-webkit-backdrop-filter') === 'blur(7px)', 'lost WebKit filter')
+    }
+    check(style.position === 'absolute' && style.zIndex === '5', 'lost updated layout styles')
+
+    const third = mount()
+    await third.refresh()
+    const value = style.getPropertyValue(prop)
+    const priority = style.getPropertyPriority(prop) ? '' : 'important'
+    style.setProperty(prop, value, priority)
+    third.dispose()
+    expectFilter(value, priority)
+
+    // A later bake may temporarily take over a new application value.
+    const pending = mount()
+    style.setProperty(prop, 'blur(9px)')
+    await pending.refresh()
+    pending.dispose()
+    expectFilter('blur(9px)', '')
+    el.remove()
+  }
 }
 
 async function checkScopes(baker: GlassLensBaker) {
@@ -157,6 +291,8 @@ async function checkOverlayResize(el: HTMLElement, baker: GlassLensBaker) {
 }
 
 async function exercise() {
+  checkReactRefs()
+  await checkReactCorners()
   const el = document.createElement('div')
   el.style.cssText = 'width:640px;height:56px;border-radius:28px'
   document.body.append(el)
@@ -333,6 +469,7 @@ async function exercise() {
   auto.dispose()
 
   await checkRecovery(image)
+  await checkStyleRestoration(image)
   await checkScopes(baker)
   await checkOverlayResize(el, baker)
   const sheet = document.createElement('style')
@@ -347,7 +484,12 @@ async function exercise() {
       getComputedStyle(el, pseudo).backgroundImage.includes('gradient'),
       'overwrote author pseudo',
     )
+  el.style.setProperty('box-shadow', 'none', 'important')
   overlay.dispose()
+  check(
+    el.style.boxShadow === 'none' && el.style.getPropertyPriority('box-shadow') === 'important',
+    'CSS-only overlay removed a newer shadow declaration',
+  )
   sheet.remove()
   el.remove()
   image.remove()
