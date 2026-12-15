@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { Glass } from '../src/index.js'
+import { Glass, type GlassProps } from '../src/index.js'
 
 describe('Glass JSX ergonomics', () => {
   test('infers polymorphic tag props in TSX and renders clean markup', () => {
@@ -28,6 +28,22 @@ describe('Glass JSX ergonomics', () => {
     expect(html).toContain('>Submit</button>')
     expect(html).not.toContain('sliceMaps')
     expect(html).not.toContain('lazy')
+  })
+
+  test('keeps zero distinct from indeterminate progress in server markup', () => {
+    const props: GlassProps<'progress'> = {
+      as: 'progress',
+      max: 4096,
+      'aria-label': 'Uploaded bytes',
+      filterId: 'upload-lens',
+    }
+    const waiting = renderToStaticMarkup(<Glass {...props} />)
+    const started = renderToStaticMarkup(<Glass {...props} value={0} />)
+    expect(waiting).not.toContain('value=')
+    expect(started).toContain('value="0"')
+    expect(started).toContain('max="4096"')
+    expect(started).toContain('aria-label="Uploaded bytes"')
+    expect(started).not.toContain('upload-lens')
   })
 
   test('defaults to div and supports nested children', () => {

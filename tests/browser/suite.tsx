@@ -150,19 +150,42 @@ async function checkRecovery(image: HTMLImageElement) {
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
-  const show = (label: string) =>
+  const button = createRef<HTMLButtonElement>()
+  const actions: string[] = []
+  const show = (label: string, loading = false) =>
     root.render(
-      <Glass as="button" backdrop={image} renderer="backdrop" style={{ width: 200, height: 80 }}>
+      <Glass
+        as="button"
+        ref={button}
+        type="button"
+        value={label}
+        disabled={loading}
+        aria-busy={loading}
+        onClick={(event) => actions.push(event.currentTarget.value)}
+        backdrop={image}
+        renderer="backdrop"
+        style={{ width: 200, height: 80 }}
+      >
         {label}
       </Glass>,
     )
   show('Ready')
   await until(() => container.querySelector('feImage'))
   const layer = container.querySelector('[data-glascii-backdrop]')
-  show('Updated')
-  await until(() => container.textContent === 'Updated')
+  const original = button.current
+  check(original, 'missing button ref')
+  original.click()
+  show('Saving', true)
+  await until(() => original.disabled && original.getAttribute('aria-busy') === 'true')
+  original.click()
+  show('Retry')
+  await until(() => container.textContent === 'Retry' && !original.disabled)
+  original.click()
+  check(actions.join() === 'Ready,Retry', 'busy state allowed a second submission')
+  check(button.current === original, 'state changes remounted the button')
   check(layer?.isConnected && layer.querySelector('filter'), 'React removed the inline lens')
   root.unmount()
+  check(button.current === null, 'unmount left a stale button ref')
   container.remove()
 }
 

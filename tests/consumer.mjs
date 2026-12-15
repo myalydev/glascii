@@ -1,6 +1,14 @@
 import { deepStrictEqual, ok } from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 
@@ -49,14 +57,41 @@ try {
       'es2022',
       "import {normalizeGlassParams} from 'glascii/params'; normalizeGlassParams({})",
     ],
+    [
+      'react',
+      'es2022,dom,dom.iterable',
+      `import {Glass, type GlassProps} from 'glascii/react'
+       import {mountGlassLens} from 'glascii/mount'
+       import {createRef} from 'react'
+       const ref = createRef<HTMLButtonElement>()
+       function save(backdrop?: HTMLImageElement, depth?: number, loading?: boolean) {
+         mountGlassLens(document.body, {backdrop}).dispose()
+         const props: GlassProps<'button'> = {as: 'button', ref, backdrop, depth, lensDisabled: loading}
+         return <Glass {...props} aria-busy={loading} onClick={e => e.currentTarget.form?.reset()} />
+       }
+       // @ts-expect-error An anchor ref cannot be used for a button.
+       const wrongRef = <Glass as="button" ref={createRef<HTMLAnchorElement>()} />
+       // @ts-expect-error Buttons do not support anchor-only properties.
+       const wrongLink = <Glass as="button" href="/" />`,
+    ],
   ]
   for (const [name, lib, source] of cases) {
-    writeFileSync(join(dir, `${name}.ts`), source)
+    if (name === 'react') {
+      // Keep the preceding worker and DOM fixtures independent of the optional React peer.
+      const types = join(dir, 'node_modules', '@types')
+      mkdirSync(types)
+      symlinkSync(resolve('node_modules/@types/react'), join(types, 'react'), 'junction')
+    }
+    const file = name === 'react' ? 'react.tsx' : `${name}.ts`
+    writeFileSync(join(dir, file), source)
     execFileSync(
       resolve('node_modules/.bin/tsc'),
       [
         '--noEmit',
         '--strict',
+        '--exactOptionalPropertyTypes',
+        '--jsx',
+        'react-jsx',
         '--target',
         'es2022',
         '--module',
@@ -65,7 +100,7 @@ try {
         'bundler',
         '--lib',
         lib,
-        `${name}.ts`,
+        file,
       ],
       { cwd: dir, stdio: 'inherit' },
     )

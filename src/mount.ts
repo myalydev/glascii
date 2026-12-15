@@ -62,7 +62,7 @@ export interface MountGlassLensOptions extends Partial<GlassParams> {
   /** Optional surface tint color. Pass `null` to disable automatic preset tinting. */
   readonly tint?: string | null
   /** Live `<img>` backdrop element for inline-SVG refraction in Safari & Firefox. */
-  readonly backdrop?: HTMLImageElement | null
+  readonly backdrop?: HTMLImageElement | null | undefined
   /** Optional overlay image composited inside the Safari/Firefox inline-SVG backdrop. */
   readonly backdropOverlay?: GlassLensBackdropOverlay | null
   /** Optional procedural SVG scene for Safari/Firefox inline-SVG refraction. */

@@ -23,17 +23,21 @@ import {
 
 export type GlassElementTag = keyof HTMLElementTagNameMap
 
-export interface GlassOwnProps extends Omit<MountGlassLensOptions, 'id'> {
+// A wrapper can forward an optional prop directly. Passing undefined resets the
+// previous value, even for consumers using exactOptionalPropertyTypes.
+type ForwardedProps<T> = { [K in keyof T]: T[K] | undefined }
+
+export interface GlassOwnProps extends ForwardedProps<Omit<MountGlassLensOptions, 'id'>> {
   /** Custom SVG `<filter>` ID prefix (keeps the standard HTML `id` prop on the host element). */
-  readonly filterId?: string
+  readonly filterId?: string | undefined
   /** Disable optical lens mounting while keeping native HTML `disabled` available on form controls like `<button>`. */
-  readonly lensDisabled?: boolean
+  readonly lensDisabled?: boolean | undefined
 }
 
 export type GlassProps<T extends GlassElementTag = 'div'> = GlassOwnProps & {
   /** Underlying HTML element tag (defaults to `'div'`). */
   readonly as?: T
-  readonly ref?: Ref<HTMLElementTagNameMap[T]>
+  readonly ref?: Ref<HTMLElementTagNameMap[T]> | undefined
 } & Omit<ComponentPropsWithoutRef<T>, keyof GlassOwnProps | 'as' | 'ref'>
 
 function formatRadiusStyle(
