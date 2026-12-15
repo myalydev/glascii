@@ -2,11 +2,11 @@
 
 > Glascii is an open-source TypeScript library for refractive Apple-style Liquid Glass UI on the web — zero WebGL, zero runtime dependencies, Display-P3-immune SVG optical refraction with 5-tap spectral chromatic dispersion in Chromium, inline-SVG backdrop refraction in Safari and Firefox, and zero-child-DOM specular bevels for arbitrary DOM. Created by Aly Yu under the MIT license.
 
-- Install: `npm i glascii` (current release `0.1.3`)
+- Install: `npm i glascii` (current release `0.1.4`)
 - Agent skills: `npx skills add myalydev/glascii` (installs both `glascii` UI skill and `glascii-studio` creator motion/poster skill)
 - React: `import { Glass } from 'glascii'` (`'use client'`, SSR and Next.js App Router safe, React 18+ peer)
-- Vanilla DOM, Vue, Svelte, Solid, Astro: `import { mountGlassLens } from 'glascii/core'` (no React import)
-- Size: about 25.5 KB gzip for the full build minified with esbuild and React external and 0.68 KB for `glascii/params`. Zero runtime dependencies and no WebGL contexts.
+- Vanilla DOM, Vue, Svelte, Solid, Astro: `import { mountGlassLens } from 'glascii/mount'` (no React import)
+- Size: about 25.4 KB gzip for the full build minified with esbuild and React external and 0.69 KB for `glascii/params`. Zero runtime dependencies and no WebGL contexts.
 
 ## Docs
 
@@ -19,13 +19,14 @@
 ## Pages
 
 - [Interactive Playground & Components](https://glascii.dev/): Live Liquid Glass hero lens, interactive Workbench components (Slider, Toggle, Buttons, Tab Bar, Search Pill, Notification Card, Media Player), install snippets, and 7-parameter optical Props lab.
-- [Engineering Blog — Liquid Glass on the Web Without WebGL](https://glascii.dev/blog): Deep dive into Display-P3-immune grey+alpha displacement packing, 5-tap spectral chromatic dispersion, analytical 9-slice live resizing, and Safari/Firefox zero-child-DOM specular bevels.
+- [Documentation](https://glascii.dev/docs) covers setup, optical parameters, renderers and performance.
+- [React components](https://glascii.dev/components) provides editable examples built with `Glass`. Copy a recipe into your own project and connect its props to your application state.
 - [Benchmarks & Architecture Comparison](https://glascii.dev/compare): Side-by-side live benchmarks comparing Glascii against Shared-Canvas WebGL, Full-Box SVG, and naive RGB-Map SVG across Live DOM scrolling, Live Resize, and Display-P3 grid accuracy.
 
 ## Source & Package
 
 - [GitHub Repository (`myalydev/glascii`)](https://github.com/myalydev/glascii): Source code, TypeScript types, Bun test suite, and MIT license.
-- [npm Registry](https://www.npmjs.com/package/glascii): Package metadata, exports (`glascii`, `glascii/core`, `glascii/react`, `glascii/params`), and bundle stats.
+- [npm Registry](https://www.npmjs.com/package/glascii): Package metadata, exports (`glascii`, `glascii/core`, `glascii/react`, `glascii/params`, `glascii/mount`, `glascii/worker`), and bundle stats.
 - [Releases](https://github.com/myalydev/glascii/releases): Tagged GitHub releases.
 
 ## Key Facts

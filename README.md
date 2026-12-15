@@ -7,15 +7,15 @@
 
 https://github.com/user-attachments/assets/f60f0782-4c5a-4dc0-bb83-0d0168bc385b
 
-Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filter>` and CSS `backdrop-filter`. Zero WebGL and zero runtime dependencies. The full build measures about 25.5 KB gzip with esbuild minification and React external.
+Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filter>` and CSS `backdrop-filter`. Zero WebGL and zero runtime dependencies. The full build measures about 25.4 KB gzip with esbuild minification and React external.
 
-[**Interactive Playground**](https://glascii.dev) · [**Live Benchmarks**](https://glascii.dev/compare) · [**Engineering Deep Dive**](https://glascii.dev/blog)
+[**Interactive Playground**](https://glascii.dev) · [**Live Benchmarks**](https://glascii.dev/compare) · [**Docs**](https://glascii.dev/docs) · [**React examples**](https://glascii.dev/components)
 
 ---
 
 ## Highlights
 
-- **Zero WebGL, zero dependencies (`~25.5 KB` gzip)** — bends real HTML text, buttons, inputs, text selection, and video while scrolling smoothly, with no Three.js setup and no browser WebGL canvas limits.
+- **Zero WebGL, zero dependencies (`~25.4 KB` gzip)** — bends real HTML text, buttons, inputs, text selection, and video while scrolling smoothly, with no Three.js setup and no browser WebGL canvas limits.
 - **Responsive controls** — reuse compatible slice maps, update tint without rebuilding the scene, and move optical baking to a shared worker for busy pages.
 - **Works in every modern browser** — full live-DOM refraction in Chrome, Edge, Arc, and Brave; real photo refraction in Safari, iOS, and Firefox with a `backdrop` image; and clean curved glass highlights over any DOM (never a broken flat grey box).
 - **Wide-gamut color** — grey and alpha carry displacement separately to avoid RGB channel mixing on Display-P3 screens.
@@ -51,10 +51,30 @@ export function Navbar({ children }: { children: React.ReactNode }) {
 
 `<Glass>` supports polymorphic `as` tags (`button`, `nav`, `label`), forwards refs and native HTML props (including `id` and `<button disabled>`), preserves `style.background`, and reads per-corner CSS `border-radius` when `radius` is omitted.
 
+For a loading button, let your request own the loading state. Set `disabled` to prevent a second submission. Use `lensDisabled` only to turn off the glass effect.
+
+```tsx
+import { Glass, type GlassProps } from 'glascii'
+
+type SubmitProps = Omit<GlassProps<'button'>, 'as' | 'type' | 'ref'> & {
+  loading: boolean
+}
+
+export function Submit({ loading, disabled, children, ...props }: SubmitProps) {
+  return (
+    <Glass {...props} as="button" type="submit" disabled={disabled || loading} aria-busy={loading}>
+      {loading ? 'Saving…' : children}
+    </Glass>
+  )
+}
+```
+
+The [progress example](https://glascii.dev/components#progress) shows how to display a known total or an indeterminate wait. The examples are editable React code and use the same `Glass` component.
+
 ### Vanilla DOM / Vue / Svelte / Solid / Astro (zero React import)
 
 ```ts
-import { mountGlassLens } from 'glascii/core'
+import { mountGlassLens } from 'glascii/mount'
 
 const lens = mountGlassLens(element, { preset: 'prism', refraction: 0.9, dispersion: 0.7, sliceMaps: true })
 lens.update({ frost: 6 }) // Keep existing geometry and maps.
@@ -147,7 +167,7 @@ Automatic updates report failures through `onBakeError` or the console. Use `awa
 | `glascii/worker` | `serveGlassLensBakes` and worker types without DOM declarations | No |
 | `glascii/core` | `mountGlassLens`, `GLASS_PRESETS`, `GlassLensFilter`, `createGlassLensBaker`, `serveGlassLensBakes` | No |
 | `glascii/react` | `<Glass>` polymorphic React component | Yes (`>= 18`) |
-| `glascii/params` | `GLASS_DEFAULTS`, `normalizeGlassParams`, `parseGlassParams` (`~0.68 KB` gzip) | No |
+| `glascii/params` | `GLASS_DEFAULTS`, `normalizeGlassParams`, `parseGlassParams` (`~0.69 KB` gzip) | No |
 
 The two narrow entries below are available starting with 0.1.3. When using npm 0.1.2, both functions are under `glascii/core` and its types require DOM libraries. A split ESM build can keep page baking out of the initial bundle when the worker succeeds. The worker itself is a separate download.
 

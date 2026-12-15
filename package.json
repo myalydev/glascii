@@ -1,6 +1,6 @@
 {
   "name": "glascii",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Refractive Liquid Glass for the web — zero WebGL, Display-P3-immune SVG optical refraction in Chromium and zero-DOM specular bevels in Safari & Firefox.",
   "type": "module",
   "license": "MIT",

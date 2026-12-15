@@ -2,6 +2,15 @@
 
 All notable changes to `glascii` are documented in this file.
 
+## [0.1.4] - 2026-12-14
+
+- Include the original TypeScript files referenced by the JavaScript and declaration maps in the npm package.
+- Keep the last working scene when an inline backdrop update fails. Report the error and allow a retry.
+- Refresh the lens when React changes a CSS corner radius without resizing the host.
+- Run cleanup functions returned by React 19 callback refs.
+- Allow React wrappers to forward optional lens props and DOM callers to pass an optional backdrop with TypeScript's `exactOptionalPropertyTypes`.
+- Restore the host's inline styles and their priorities when removing or switching renderers, including changes made while the lens was mounted.
+
 ## [0.1.3] - 2026-12-13
 
 - Keep inline glass attached across React label changes and restore the previous scene if a custom sync fails.
