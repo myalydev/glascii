@@ -62,3 +62,15 @@ export class InlineStyles {
     for (const property of this.overrides.keys()) this.restore(property)
   }
 }
+
+export function isTransparentCssColor(value: string | null | undefined): boolean {
+  if (!value) return true
+  const trimmed = value.trim().toLowerCase()
+  return (
+    trimmed === '' ||
+    trimmed === 'none' ||
+    trimmed === 'transparent' ||
+    trimmed === 'rgba(0, 0, 0, 0)' ||
+    trimmed === 'rgb(0 0 0 / 0)'
+  )
+}

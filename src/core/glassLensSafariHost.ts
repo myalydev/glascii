@@ -11,11 +11,8 @@ import type { GlassParams } from '../params.js'
 import type { GlassLensBaker } from './glassLensBakeQueue.js'
 import type { GlassLensFilterInput } from './glassLensFilterHost.js'
 import { glassLensLightTravel, type GlassLensOrientation } from './glassLensGeometry.js'
-import {
-  LensMapSet,
-  resolveSupportedGlassCornerShape,
-  type GlassLensMapUrls,
-} from './glassLensMapCache.js'
+import type { GlassLensMapUrls } from './glassLensMapCache.js'
+import { HostBakes } from './hostBakes.js'
 import { glassLensSafariBackdrop, glassLensSafariBevelBackdrop } from './glassLensSvg.js'
 
 const STYLE_ID = 'glascii-lens-safari-css'
@@ -54,7 +51,6 @@ interface OverlayStyles {
 }
 
 const scopes = new WeakMap<Document | ShadowRoot, OverlayStyles>()
-let nextSlot = 1
 
 function attachStyles(element: HTMLElement): OverlayStyles {
   const root = lensRoot(element)
@@ -177,10 +173,7 @@ interface HostRestore {
 
 export class GlassLensSafariOverlay {
   readonly id: string
-  private readonly options: GlassLensSafariOptions
-  private gen = 0
-  private readonly maps = new LensMapSet()
-  private readonly slot: string
+  private readonly bakes: HostBakes
   private rule: SharedRule | null = null
   private mapUrlsState: { l: string | null; m: string | null; b: string | null } = { l: null, m: null, b: null }
   private backdropCss: string | null = null
@@ -191,45 +184,25 @@ export class GlassLensSafariOverlay {
 
   constructor(id: string, options: GlassLensSafariOptions) {
     this.id = id
-    this.options = options
-    this.slot = `safari/${id}/${nextSlot++}`
+    this.bakes = new HostBakes('safari', id, options)
   }
 
   async update(input: GlassLensFilterInput): Promise<boolean> {
     if (this.disposed) return false
-    const gen = ++this.gen
-    this.maps.cancel()
     if (this.host?.mode === 'css') {
       // attach() has already installed the CSS-only treatment.
-      this.options.baker.cancel(this.slot)
+      this.bakes.cancel()
       return true
     }
-    // Omit innerShadows so Safari/Gecko keep native CSS box-shadow parity across full/rim/css modes.
-    const cornerShape = resolveSupportedGlassCornerShape(input.cornerShape)
-    const images = await this.options.baker.bakeSafari(this.slot, {
-      width: input.width,
-      height: input.height,
-      corners: input.corners,
-      ...(cornerShape ? { cornerShape } : {}),
-      ...(input.ellipse ? { ellipse: true } : {}),
-      ...(input.orientation ? { orientation: input.orientation } : {}),
-      params: input.lens,
-      density: input.density,
+    return await this.bakes.safari(input, ([l, m, b]) => {
+      this.mapUrlsState = { l, m, b }
+      if (this.host) {
+        this.refreshRule()
+        this.syncHost(this.host)
+      } else {
+        this.ruleDirty = true
+      }
     })
-    if (!images || this.disposed || gen !== this.gen) return false
-    return this.maps.replace(
-      this.options.mapUrls,
-      [images.light, images.bevelMask, images.bevelBg],
-      ([l, m, b]) => {
-        this.mapUrlsState = { l, m, b }
-        if (this.host) {
-          this.refreshRule()
-          this.syncHost(this.host)
-        } else {
-          this.ruleDirty = true
-        }
-      },
-    )
   }
 
   private resolveRuleKind(): RuleKind {
@@ -372,16 +345,13 @@ export class GlassLensSafariOverlay {
   }
 
   cancelPendingUpdate(): void {
-    this.gen += 1
-    this.options.baker.cancel(this.slot)
-    this.maps.cancel()
+    this.bakes.cancel()
   }
 
   dispose(): void {
     if (this.disposed) return
-    this.cancelPendingUpdate()
     this.disposed = true
     this.detach()
-    this.maps.dispose()
+    this.bakes.dispose()
   }
 }

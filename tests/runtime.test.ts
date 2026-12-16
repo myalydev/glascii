@@ -202,6 +202,22 @@ describe('mountGlassLens lifecycle', () => {
     handle.dispose()
   })
 
+  test('dispose restores a newer author tint and priority after another preset update', () => {
+    const { element, styles } = createMockElement()
+    const baker: GlassLensBaker = {
+      bake: () => Promise.resolve(null),
+      bakeSafari: () => Promise.resolve(null),
+      cancel() {},
+      dispose() {},
+    }
+    const lens = mountGlassLens(element, { renderer: 'svg', preset: 'clear', baker })
+    element.style.setProperty('background-color', 'rebeccapurple', 'important')
+    lens.update({ tint: 'white' })
+    expect(styles.get('background-color')?.value).toBe('white')
+    lens.dispose()
+    expect(styles.get('background-color')).toEqual({ value: 'rebeccapurple', priority: 'important' })
+  })
+
   test('coalesces CSS updates but snapshots orientation, replacement and disposal', () => {
     const { element } = createMockElement()
     const rotation = { rotation: 0, mirrored: false }
