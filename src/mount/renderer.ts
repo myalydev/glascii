@@ -1,4 +1,5 @@
 import { GlassLensBackdropHost } from '../core/glassLensBackdropHost.js'
+import type { GlassLensBakedImages } from '../core/glassLensBake.js'
 import type { GlassLensBaker } from '../core/glassLensBakeQueue.js'
 import { GlassLensFilter } from '../core/glassLensFilterHost.js'
 import { createGlassLensLiveStretch } from '../core/glassLensLiveStretch.js'
@@ -12,15 +13,21 @@ import { resolveGlassParams } from '../presets.js'
 import { lensRoot } from '../core/lensRoot.js'
 import { opticalKey } from '../core/mapKey.js'
 import { canStretchAtlas } from '../core/pieces.js'
+import { createRoundResize, roundKey } from '../core/roundResize.js'
 import { watchSize } from '../core/visibility.js'
 import type { ActiveGlassRenderer, GlassLensHandle, MountGlassLensOptions } from '../mount.js'
 
 import { createSurfaceStyles, measureBox, measureInput } from './element.js'
 
+const RESIZE_SETTLE_MS = 85
+
 interface RenderState {
   width: number
   height: number
   key: string
+  radial: string | null
+  followResize?: boolean
+  preview?: GlassLensBakedImages
 }
 
 function sameBox(a: RenderState | null, b: { width: number; height: number }): boolean {
@@ -48,7 +55,7 @@ export function mountRenderer(
           ...(opts.variants ? { variants: opts.variants } : {}),
         })
       : null
-  const liveStretch = filter && sliceMaps ? createGlassLensLiveStretch() : null
+  let liveStretch = filter && sliceMaps ? createGlassLensLiveStretch() : null
 
   const backdropHost =
     renderer === 'backdrop'
@@ -77,10 +84,39 @@ export function mountRenderer(
 
   const { styles, syncTint } = createSurfaceStyles(element, backdropHost)
 
+  const view = element.ownerDocument.defaultView
   let disposed = false
   let needsMeasurement = false
   let installed: RenderState | null = null
   let pending: RenderState | null = null
+  let round: ReturnType<typeof createRoundResize> | null = null
+  let settleFrame: number | undefined
+  let lastResize = 0
+
+  // Wait for both a quiet interval and a complete layout frame. A long paint
+  // can exhaust a timer before the next ResizeObserver delivery.
+  function settleRound() {
+    if (!view || !round) return
+    if (performance.now() - lastResize < RESIZE_SETTLE_MS) {
+      settleFrame = view.requestAnimationFrame(settleRound)
+      return
+    }
+    const observed = lastResize
+    settleFrame = view.requestAnimationFrame(() => {
+      settleFrame = undefined
+      const box = measureBox(element)
+      if (observed !== lastResize) settleRound()
+      else requestBake(box, !!box && sameBox(installed, box))
+    })
+  }
+
+  function stopRound() {
+    if (settleFrame !== undefined) view?.cancelAnimationFrame(settleFrame)
+    settleFrame = undefined
+    round?.dispose()
+    round = null
+  }
+
   let backdropCss = ''
   const readSaturation = () =>
     opts.saturation !== undefined && Number.isFinite(opts.saturation)
@@ -97,6 +133,7 @@ export function mountRenderer(
     if (!host || disposed) return false
     needsMeasurement = !box
     if (!box) {
+      stopRound()
       cancelPending()
       return false
     }
@@ -128,10 +165,17 @@ export function mountRenderer(
 
     // Filter-only edits neither invalidate maps nor compete with a pending bake.
     const key = opticalKey(input, params, Boolean(safari))
-    const target = { width, height, key }
+    const radial = svgHost ? roundKey(input) : null
+    const target: RenderState = { width, height, key, radial }
     if (!force && pending?.key === key && sameBox(pending, target)) return false
+    // Don't starve the first map when layout is already animating on mount.
+    // As soon as it decodes we can project it onto the latest measured box.
+    if (!force && !installed && radial && pending?.radial === radial) {
+      pending.followResize = true
+      return false
+    }
     cancelPending()
-    if (!force && installed?.key === key) {
+    if (!force && installed?.key === key && !installed.preview) {
       const reuse =
         sameBox(installed, target) ||
         (!opts.ellipse &&
@@ -146,10 +190,44 @@ export function mountRenderer(
       }
     }
 
+    const changed = !sameBox(installed, target)
+    if (
+      !force &&
+      svgHost &&
+      radial &&
+      installed?.radial === radial &&
+      (round || (changed && (key !== installed.key || !svgHost.getSlices())))
+    ) {
+      const source = svgHost.getBakedImages()
+      const baked = svgHost.getBakedBox()
+      if (source && baked) {
+        if (filter) liveStretch ??= createGlassLensLiveStretch()
+        round ??= createRoundResize(baker, mapUrls, source, baked, requestBake, reportError)
+        const preview = round.select(input)
+        target.preview = preview
+        if (changed || settleFrame === undefined) lastResize = performance.now()
+        if (settleFrame === undefined) settleRound()
+        // Rebuild the filter only when the source or the crop topology changes.
+        if (
+          installed.preview === preview &&
+          Math.sign(installed.width - installed.height) === Math.sign(width - height)
+        ) {
+          if (filter) liveStretch?.stretchTo(filter, width, height)
+          else backdropHost?.stretchTo(width, height, corners)
+          svgHost.setOptics(params, width, height)
+          installed = target
+          return true
+        }
+      }
+    }
+    if (!target.preview) stopRound()
     pending = target
     const optionsAtStart = opts
     try {
-      if (!(await host.update(input)) || disposed || pending !== target) return false
+      const updated = svgHost
+        ? await svgHost.update(input, target.preview)
+        : await safari?.update(input)
+      if (!updated || disposed || pending !== target) return false
       installed = target
       const latest = opts === optionsAtStart ? params : resolveGlassParams(opts)
       if (latest !== params) svgHost?.setOptics(latest, width, height)
@@ -158,6 +236,7 @@ export function mountRenderer(
         backdropCss = glassLensBackdrop(id, latest, readSaturation())
         styles.setBackdrop(backdropCss)
       }
+      if (target.followResize) requestBake()
       return true
     } catch (error) {
       if (disposed || pending !== target) return false
@@ -167,12 +246,14 @@ export function mountRenderer(
     }
   }
 
-  function requestBake(box = measureBox(element)) {
-    void bake(false, box).catch((error: unknown) => {
-      if (disposed) return
-      if (opts.onBakeError) opts.onBakeError(error)
-      else console.error('glass lens: update failed', error)
-    })
+  function reportError(error: unknown) {
+    if (disposed) return
+    if (opts.onBakeError) opts.onBakeError(error)
+    else console.error('glass lens: update failed', error)
+  }
+
+  function requestBake(box = measureBox(element), force = false) {
+    void bake(force, box).catch(reportError)
   }
 
   const stopWatching = watchSize(element, () => {
@@ -215,6 +296,7 @@ export function mountRenderer(
       if (disposed) return
       disposed = true
       pending = null
+      stopRound()
       stopWatching?.()
       host?.dispose()
       styles.restoreAll()

@@ -1,6 +1,7 @@
 // Shared document <svg><defs> host and per-lens <filter> variant switcher.
 
 import type { GlassParams } from '../params.js'
+import type { GlassLensBakedImages } from './glassLensBake.js'
 import type { GlassLensBaker } from './glassLensBakeQueue.js'
 import type { GlassLensMapUrls } from './glassLensMapCache.js'
 import { HostBakes, type GlassLensFilterInput } from './hostBakes.js'
@@ -95,44 +96,53 @@ export class GlassLensFilter {
         : GLASS_LENS_FILTER_VARIANTS
   }
 
-  async update(input: GlassLensFilterInput): Promise<boolean> {
+  /** Installed blobs remain leased while a live preview reprojects them. */
+  getBakedImages(): GlassLensBakedImages | null {
+    return this.bakes.getBakedImages()
+  }
+
+  async update(input: GlassLensFilterInput, preview?: GlassLensBakedImages): Promise<boolean> {
     if (this.disposed) return false
-    return await this.bakes.svg(input, (maps) => {
-      const svgInput = {
-        // Assign the current variant id directly on the parsed element.
-        id: '',
-        x: 0,
-        y: 0,
-        width: input.width,
-        height: input.height,
-        ...maps,
-        dispersion: input.lens.dispersion,
-        // Frost stays in CSS backdrop-filter blur() so edges mirror instead of ringing dark.
-        frost: 0,
-        margin: 0,
-      }
-      const active = this.resolveMountedVariant(this.tier)
-      const elements: Partial<Record<GlassLensFilterVariant, SVGFilterElement>> = {}
-      const template = document.createElementNS(SVG_NS, 'svg')
-      for (const variant of this.mountedVariants) {
-        const id = variant === active ? this.id : this.variantId(variant)
-        elements[variant] = parseFilter(svgInput, variant, id, template)
-      }
-      const defs = lensDefs(this.options.root)
-      const previous = this.elements
-      // Replace in place so `this.id` never briefly dangles.
-      for (const variant of this.mountedVariants) {
-        const next = elements[variant]
-        if (!next) continue
-        const anchor = previous?.[variant]
-        if (anchor?.parentNode === defs) anchor.replaceWith(next)
-        else defs.appendChild(next)
-      }
-      this.svgInput = svgInput
-      this.elements = elements
-      this.slices = maps.slices ?? null
-      this.bakedBox = { width: input.width, height: input.height }
-    })
+    return await this.bakes.svg(
+      input,
+      (maps) => {
+        const svgInput = {
+          // Assign the current variant id directly on the parsed element.
+          id: '',
+          x: 0,
+          y: 0,
+          width: input.width,
+          height: input.height,
+          ...maps,
+          dispersion: input.lens.dispersion,
+          // Frost stays in CSS backdrop-filter blur() so edges mirror instead of ringing dark.
+          frost: 0,
+          margin: 0,
+        }
+        const active = this.resolveMountedVariant(this.tier)
+        const elements: Partial<Record<GlassLensFilterVariant, SVGFilterElement>> = {}
+        const template = document.createElementNS(SVG_NS, 'svg')
+        for (const variant of this.mountedVariants) {
+          const id = variant === active ? this.id : this.variantId(variant)
+          elements[variant] = parseFilter(svgInput, variant, id, template)
+        }
+        const defs = lensDefs(this.options.root)
+        const previous = this.elements
+        // Replace in place so `this.id` never briefly dangles.
+        for (const variant of this.mountedVariants) {
+          const next = elements[variant]
+          if (!next) continue
+          const anchor = previous?.[variant]
+          if (anchor?.parentNode === defs) anchor.replaceWith(next)
+          else defs.appendChild(next)
+        }
+        this.svgInput = svgInput
+        this.elements = elements
+        this.slices = maps.slices ?? null
+        this.bakedBox = { width: input.width, height: input.height }
+      },
+      preview,
+    )
   }
 
   private resolveMountedVariant(tier: GlassLensMotionTier | null): GlassLensFilterVariant {

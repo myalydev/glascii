@@ -4,6 +4,7 @@
 // clipped to the host's rounded corners — zero WebGL, zero mutation of user children.
 
 import type { GlassParams } from '../params.js'
+import type { GlassLensBakedImages } from './glassLensBake.js'
 import type { GlassLensBaker } from './glassLensBakeQueue.js'
 import type { GlassLensFilterInput } from './glassLensFilterHost.js'
 import type { GlassLensCorners } from './glassLensGeometry.js'
@@ -229,12 +230,17 @@ export class GlassLensBackdropHost {
     return true
   }
 
-  async update(input: GlassLensFilterInput): Promise<boolean> {
+  /** Installed blobs remain leased while a live preview reprojects them. */
+  getBakedImages(): GlassLensBakedImages | null {
+    return this.bakes.getBakedImages()
+  }
+
+  async update(input: GlassLensFilterInput, preview?: GlassLensBakedImages): Promise<boolean> {
     if (this.disposed) return false
-    const key = opticalKey(input, input.lens)
+    const key = preview ? '' : opticalKey(input, input.lens)
     const { dispersion, frost } = input.lens
     const box = this.activeBox()
-    if (this.baked?.key === key && box?.width === input.width && box.height === input.height) {
+    if (!preview && this.baked?.key === key && box?.width === input.width && box.height === input.height) {
       // A → B → A must invalidate B even when the installed maps already match A.
       this.bakes.cancel()
       if (!this.setOptics(input.lens)) {
@@ -244,29 +250,33 @@ export class GlassLensBackdropHost {
       return true
     }
 
-    return await this.bakes.svg(input, (maps) => {
-      const previous = this.baked
-      const previousLens = this.lastLens
-      const previousBox = this.liveBox
-      this.lastLens = { dispersion, frost }
-      this.baked = {
-        key,
-        width: input.width,
-        height: input.height,
-        corners: { ...input.corners },
-        ellipse: input.ellipse === true,
-        maps,
-      }
-      this.liveBox = null
-      try {
-        this.renderSvg()
-      } catch (error) {
-        this.baked = previous
-        this.lastLens = previousLens
-        this.liveBox = previousBox
-        throw error
-      }
-    })
+    return await this.bakes.svg(
+      input,
+      (maps) => {
+        const previous = this.baked
+        const previousLens = this.lastLens
+        const previousBox = this.liveBox
+        this.lastLens = { dispersion, frost }
+        this.baked = {
+          key,
+          width: input.width,
+          height: input.height,
+          corners: { ...input.corners },
+          ellipse: input.ellipse === true,
+          maps,
+        }
+        this.liveBox = null
+        try {
+          this.renderSvg()
+        } catch (error) {
+          this.baked = previous
+          this.lastLens = previousLens
+          this.liveBox = previousBox
+          throw error
+        }
+      },
+      preview,
+    )
   }
 
   private activeBox(): LiveBox | null {

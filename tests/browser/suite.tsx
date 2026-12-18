@@ -313,6 +313,103 @@ async function checkOverlayResize(el: HTMLElement, baker: GlassLensBaker) {
   lens.dispose()
 }
 
+async function checkRoundResize(baker: GlassLensBaker, image: HTMLImageElement) {
+  for (const renderer of ['svg', 'backdrop'] as const) {
+    for (const shape of ['pill', 'circle'] as const) {
+      const el = document.createElement('div')
+      const circle = shape === 'circle'
+      el.style.borderRadius = circle ? '50%' : '999px'
+      const size = (w: number, h: number) => {
+        el.style.width = `${circle ? h : w}px`
+        el.style.height = `${h}px`
+      }
+      size(410, 260)
+      document.body.append(el)
+      let release: () => void = () => {}
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const jobs: string[] = []
+      const lens = mountGlassLens(el, {
+        renderer,
+        backdrop: image,
+        preset: 'prism',
+        ellipse: circle,
+        sliceMaps: !circle,
+        density: 2,
+        baker: {
+          ...baker,
+          async bake(...args) {
+            // No replacement can decode during the gesture, including on reversal.
+            jobs.push(`${args[0]}@${args[1].width}x${args[1].height}`)
+            if (jobs.length > 1) await gate
+            return baker.bake(...args)
+          },
+        },
+      })
+      const filter = () =>
+        renderer === 'svg' ? document.getElementById(lens.id) : el.querySelector('filter')
+      await until(filter)
+      const original = filter()?.querySelector('feImage')?.getAttribute('href')
+      check(original && Number(jobs.length) === 1, 'unexpected static preloading')
+      const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+      await frame()
+      for (const [w, h] of [
+        [410, 80],
+        [410, 81],
+        [155, 155],
+        [160, 241],
+        [410, 92],
+      ] as const) {
+        size(w, h)
+        await frame()
+        const f = filter()
+        check(f, 'lost round filter during resize')
+        for (const [axis, dim] of [
+          ['x', 'width'],
+          ['y', 'height'],
+        ] as const) {
+          const extent = Number(f.getAttribute(dim)) + 2 * Number(f.getAttribute(axis))
+          check(
+            extent === (dim === 'width' ? el.offsetWidth : el.offsetHeight),
+            'stale round filter bounds',
+          )
+        }
+        check(
+          f.querySelector('feImage')?.getAttribute('href') === original,
+          'lost installed preview',
+        )
+        if (renderer === 'backdrop') {
+          check(
+            el.querySelector('svg')?.getAttribute('viewBox') === `0 0 ${el.offsetWidth} ${h}`,
+            'stale round viewBox',
+          )
+        }
+        lens.setMotion('lens')
+        check(filter()?.querySelector('feDisplacementMap'), 'lost round refraction')
+        lens.setMotion(null)
+      }
+      check(jobs.length === 2, `restarted slow disc (${renderer}, ${shape}): ${jobs}`)
+      release()
+      await until(
+        () => jobs.length >= 3 && !filter()?.querySelector('feOffset[result="bendRaw-0"]'),
+      )
+      const settled = filter()?.querySelector('feImage')?.getAttribute('href')
+      check(settled && settled !== original, 'failed to settle round field')
+      // Grow from an exact single-axis atlas and change motion tiers before
+      // the next paint. A delayed preview must not outlive disposal.
+      size(410, 260)
+      lens.update({ dispersion: 0 })
+      await frame()
+      check(filter()?.querySelectorAll('feDisplacementMap').length === 1, 'stale preview optics')
+      check(filter()?.querySelector('feImage')?.getAttribute('height') === '260', 'stale cap pitch')
+      lens.dispose()
+      check(!filter(), 'round renderer survived disposal')
+      el.remove()
+    }
+  }
+}
+
 async function exercise() {
   checkReactRefs()
   await checkReactCorners()
@@ -491,6 +588,7 @@ async function exercise() {
   check(auto.renderer === originalRenderer, 'late image removal failed')
   auto.dispose()
 
+  await checkRoundResize(baker, image)
   await checkRecovery(image)
   await checkStyleRestoration(image)
   await checkScopes(baker)
