@@ -23,49 +23,55 @@ export type GlassRadius = number | CornerRadii
 export type GlassLensRendererMode = 'auto' | 'svg' | 'safari' | 'backdrop'
 export type ActiveGlassRenderer = 'svg' | 'backdrop' | 'safari'
 
-export interface MountGlassLensOptions extends Partial<GlassParams> {
+type OptionalGlassParams = {
+  [K in keyof GlassParams]?: GlassParams[K] | undefined
+}
+
+export interface MountGlassLensOptions extends OptionalGlassParams {
   /** Wait until the element is within 256 CSS pixels of the viewport before first use. */
-  readonly lazy?: boolean
+  readonly lazy?: boolean | undefined
   /** Base optical preset ('clear' | 'prism' | 'frost'). Explicit optical props override it. */
-  readonly preset?: GlassPreset
+  readonly preset?: GlassPreset | undefined
   /** Explicit corner radius in px (or per-corner radii). Omit to read computed CSS border-radius. */
-  readonly radius?: GlassRadius
+  readonly radius?: GlassRadius | undefined
   /** Superellipse corner exponent keyword ('round' | 'squircle' | 'bevel'). */
-  readonly cornerShape?: GlassLensCornerShape
+  readonly cornerShape?: GlassLensCornerShape | undefined
   /** Use an inscribed ellipse SDF (ideal for circular icon buttons and pills). */
-  readonly ellipse?: boolean
+  readonly ellipse?: boolean | undefined
   /** Local rotation / mirroring orientation for specular light alignment. */
-  readonly orientation?: GlassLensOrientation
+  readonly orientation?: GlassLensOrientation | undefined
   /** Reuse analytical atlas maps on compatible SVG and image-backed resizes. */
-  readonly sliceMaps?: boolean
+  readonly sliceMaps?: boolean | undefined
+  /** Preserve subtle gradients by blending before channel extraction and sampling photos directly (default true). */
+  readonly preserveGradients?: boolean | undefined
   /** Report an automatic bake failure. Explicit refresh() also exposes failures to its caller. */
-  readonly onBakeError?: (error: unknown) => void
+  readonly onBakeError?: ((error: unknown) => void) | undefined
   /** CSS backdrop saturation multiplier (default 1). */
-  readonly saturation?: number
+  readonly saturation?: number | undefined
   /** Optional surface tint color. Pass `null` to disable automatic preset tinting. */
-  readonly tint?: string | null
+  readonly tint?: string | null | undefined
   /** Live `<img>` backdrop element for inline-SVG refraction in Safari & Firefox. */
   readonly backdrop?: HTMLImageElement | null | undefined
   /** Optional overlay image composited inside the Safari/Firefox inline-SVG backdrop. */
-  readonly backdropOverlay?: GlassLensBackdropOverlay | null
+  readonly backdropOverlay?: GlassLensBackdropOverlay | null | undefined
   /** Optional procedural SVG scene for Safari/Firefox inline-SVG refraction. */
-  readonly backdropScene?: GlassLensBackdropScene | null
+  readonly backdropScene?: GlassLensBackdropScene | null | undefined
   /** Optional inner shadow layers baked into Chromium SVG filter shade maps. */
-  readonly innerShadows?: readonly GlassLensInnerShadow[]
+  readonly innerShadows?: readonly GlassLensInnerShadow[] | undefined
   /** Temporary interaction tier for SVG or CSS overlay resizing (`'lens' | 'refraction' | 'frost' | null`). */
-  readonly motion?: GlassLensMotionTier | null
+  readonly motion?: GlassLensMotionTier | null | undefined
   /** Mounted SVG filter variants in Chromium (defaults to all 4 tiers). */
-  readonly variants?: readonly GlassLensFilterVariant[]
+  readonly variants?: readonly GlassLensFilterVariant[] | undefined
   /** Override device pixel ratio density (defaults to `Math.min(2, window.devicePixelRatio || 1)`). */
-  readonly density?: number
+  readonly density?: number | undefined
   /** Force a specific rendering path (defaults to `'auto'`). */
-  readonly renderer?: GlassLensRendererMode
+  readonly renderer?: GlassLensRendererMode | undefined
   /** Map URL strategy for baked PNG blobs (defaults to `'object'`). */
-  readonly mapUrls?: GlassLensMapUrls
+  readonly mapUrls?: GlassLensMapUrls | undefined
   /** Custom SVG filter ID prefix (auto-generated when omitted). */
-  readonly id?: string
+  readonly id?: string | undefined
   /** Shared custom `GlassLensBaker` (e.g. backed by a Web Worker via `serveGlassLensBakes`). */
-  readonly baker?: GlassLensBaker
+  readonly baker?: GlassLensBaker | undefined
 }
 
 export interface GlassLensHandle {

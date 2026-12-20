@@ -1,5 +1,5 @@
 import { GLASS_FROST_SIGMA_PER_UNIT, type GlassParams } from '../params.js'
-import type { GlassLensCorners } from './glassLensGeometry.js'
+import type { GlassLensCornerShape, GlassLensCorners } from './glassLensGeometry.js'
 import type { SvgMaps } from './hostBakes.js'
 import { glassLensFilterVariantMarkup, type GlassLensMotionTier } from './glassLensSvg.js'
 import {
@@ -26,6 +26,7 @@ export interface LiveBox {
   readonly width: number
   readonly height: number
   readonly corners: GlassLensCorners
+  readonly cornerShape?: GlassLensCornerShape | undefined
 }
 
 interface BackdropFrame {
@@ -38,6 +39,7 @@ interface BackdropFrame {
   saturation: number
   motion: GlassLensMotionTier | null
   tint: string | null
+  preserveGradients: boolean
   bgRect: BackdropImageRect | null
   overlayRect: BackdropImageRect | null
   scene: GlassLensBackdropScene | null
@@ -61,11 +63,15 @@ export function buildBackdropMarkup({
   motion,
   tint,
   bgRect,
+  preserveGradients,
   overlayRect,
   scene,
 }: BackdropFrame) {
   const sigma = lens.frost * GLASS_FROST_SIGMA_PER_UNIT
   const margin = Math.min(180, Math.ceil(sigma * 3 + maps.maxOffset + 2))
+  // Reading the photo through SourceGraphic first quantizes dark colors in WebKit.
+  // Frost-only variants bypass displacement and still paint the original image.
+  const direct = preserveGradients && bgRect && motion !== 'frost'
   let filterXml = glassLensFilterVariantMarkup(
     {
       id: filterId,
@@ -74,6 +80,8 @@ export function buildBackdropMarkup({
       width: box.width,
       height: box.height,
       ...maps,
+      preserveGradients,
+      ...(direct ? { backdropImage: { ...bgRect, composite: Boolean(scene || overlayRect) } } : {}),
       dispersion: lens.dispersion,
       frost: lens.frost,
       margin,
@@ -91,20 +99,37 @@ export function buildBackdropMarkup({
       `<feColorMatrix type="saturate" values="${saturation}"/></filter>`,
     )
   }
-  const clipShape = buildGlassClipShapeMarkup(box.width, box.height, box.corners, ellipse)
-  const layerClip = buildLayerClipCss(box.width, box.height, box.corners, ellipse)
+  const clipShape = buildGlassClipShapeMarkup(
+    box.width,
+    box.height,
+    box.corners,
+    ellipse,
+    box.cornerShape,
+  )
+  const layerClip = buildLayerClipCss(
+    box.width,
+    box.height,
+    box.corners,
+    ellipse,
+    box.cornerShape,
+  )
   const w = roundSvg(box.width)
   const h = roundSvg(box.height)
   const tintFill = tint ?? 'none'
   const sceneMarkup = scene
     ? `<g data-glascii-scene>${scene.renderMarkup(box.width, box.height, margin)}</g>`
     : ''
+  // Keep the filtered group measurable when the photo is a filter feImage or not yet available.
+  const background =
+    direct || (!bgRect && !overlayRect && !scene)
+      ? `<rect width="${w}" height="${h}" fill="transparent"/>`
+      : imageLayer('img', bgRect)
   const markup =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true" focusable="false" style="display:block;width:100%;height:100%;max-width:none;max-height:none;pointer-events:none;filter:none;transform:none">` +
     `<defs><clipPath id="${clipId}">${clipShape}</clipPath>${filterXml}</defs>` +
     `<g clip-path="url(#${clipId})">` +
     `<g filter="url(#${filterId})">` +
-    imageLayer('img', bgRect) +
+    background +
     imageLayer('overlay', overlayRect) +
     sceneMarkup +
     '</g>' +

@@ -29,7 +29,7 @@ Pick a preset first, then override individual props (`<Glass preset="prism" fros
 | Preset | Best for | Optical character |
 | --- | --- | --- |
 | `clear` | Navbars, buttons, floating toolbars | Crisp refractive rim (`refraction: 0.85`, `depth: 22`, `dispersion: 0.4`, `frost: 1`, `lightIntensity: 0.88`) |
-| `prism` | Hero lenses, switches, sliders, media controls | High-dispersion chromatic edge (`refraction: 1`, `depth: 30`, `dispersion: 0.95`, `frost: 0`, `lightIntensity: 0.95`) |
+| `prism` | Hero lenses, switches, sliders, media controls | High-dispersion chromatic edge (`refraction: 1`, `depth: 30`, `dispersion: 0.95`, `frost: 0`, `lightIntensity: 0.95`; pair with `saturation={1.24}` to match the `glascii.dev` hero lens) |
 | `frost` | Cards, sheets, notifications over busy imagery | Frosted interior with refractive rim (`refraction: 0.72`, `depth: 22`, `dispersion: 0.3`, `frost: 14`, `lightIntensity: 0.76`) |
 
 ## Browser pipeline
@@ -39,7 +39,7 @@ Read the active renderer from `lens.renderer`. In 0.1.3, auto mode re-evaluates 
 | Engine | `lens.renderer` | What renders |
 | --- | --- | --- |
 | Chrome, Edge, Arc, Brave (desktop and Android) | `'svg'` | `backdrop-filter: url(#filter)` refraction of live DOM, 3/5-tap dispersion, specular rim, 9-slice live resize |
-| Safari, iOS, Firefox with a `backdrop` image | `'backdrop'` | Inline-SVG refraction and 5-tap dispersion of that image, clipped to the corners |
+| Safari, iOS, Firefox with `backdrop` or `backdropScene` | `'backdrop'` | Inline-SVG refraction and 5-tap dispersion of that image and/or procedural SVG scene, clipped to the corners |
 | Safari, iOS, Firefox over arbitrary DOM | `'safari'` | Curved specular bevel and live frost on `::before`/`::after`, 0 child nodes; live DOM is not displaced |
 
 ## Vanilla DOM, Vue, Svelte, Solid, Astro
@@ -104,13 +104,13 @@ export function PhotoCard({ src, alt, children }: { src: string; alt: string; ch
 // CSS: .photo { position: relative } .photo-card { position: absolute; inset: auto 16px 16px; border-radius: 20px }
 ```
 
-`lensDisabled={!img}` delays mounting until the image node exists, because a `backdrop` supplied after mount cannot switch the renderer. Keep the card and image in the same positioned container. If the card moves relative to the image (slide-in, drag, parallax), `<Glass>` exposes no lens handle: call `mountGlassLens` in a `useEffect` instead and call `lens.syncBackdrop()` after each move.
+In `auto` mode (`0.1.3+`), supplying or clearing `backdrop` or `backdropScene` after mount automatically switches Safari, iOS and Firefox between `'safari'` and `'backdrop'`. Passing `lensDisabled={!img}` is optional when you want to defer mounting until the image ref attaches. Keep the card and image in the same positioned container. If the card moves relative to the image (slide-in, drag, parallax), `<Glass>` exposes no lens handle: call `mountGlassLens` in a `useEffect` instead and call `lens.syncBackdrop()` after each move.
 
 ## Converting existing CSS glass
 
 - Delete the surface's old `background`, `backdrop-filter` and `border`: `tint` owns the fill and `frost` the blur (`frost` ≈ old blur px ÷ 0.42).
 - Entrances: animate `transform` and `visibility`, never ancestor `opacity`; replace `filter: drop-shadow()` with `box-shadow`.
-- Tell the user what iPhone gets: glass over live DOM (navbars, pills) shows bevel and frost, not displacement; only surfaces with a `backdrop` image refract.
+- Tell the user what iPhone gets: glass over arbitrary live DOM (navbars, pills) shows curved bevels and frost, not displacement; surfaces supplied a `backdrop` image or procedural `backdropScene` refract via inline SVG.
 
 ## Props and options
 
@@ -128,6 +128,7 @@ export function PhotoCard({ src, alt, children }: { src: string; alt: string; ch
 | `cornerShape` | `'round' \| 'squircle' \| 'bevel'` | `'round'` | Circular arc, continuous superellipse squircle, or chamfered bevel |
 | `ellipse` | `boolean` | `false` | Uses an inscribed ellipse signed-distance field for circles and pills |
 | `lazy` | `boolean` | `false` | Start once within 256 CSS px of the viewport. Falls back to eager mounting without `IntersectionObserver` |
+| `preserveGradients` | `boolean` | `true` | Blends full-intensity 5-tap dispersion samples before channel extraction (across native DOM, `backdrop` photos and `backdropScene` content) and feeds decoded `backdrop` photos directly into `<feImage>` (`false` opts out) |
 | `sliceMaps` | `boolean` | `false` | Bakes an analytical 9-slice corner atlas for compatible live resizing |
 | `saturation` | `number` | `1` | CSS backdrop saturation multiplier |
 | `tint` | `string \| null` | preset tint | Surface tint color; pass `null` to disable tinting |
@@ -169,7 +170,7 @@ Use `setMotion('lens')` for less color processing during a drag or `setMotion('r
 3. **Keep `splay: 0` on resizable panels:** non-zero `splay` disables the 9-slice atlas, so `sliceMaps` stops helping.
 4. **Animate presses with `transform: scale(...)`,** never `width`, `height` or `padding`: glascii measures the untransformed layout box, so transforms never rebake.
 5. **Wrong import path:** non-React code importing `glascii` pulls in React; use `glascii/core`.
-6. **Late backdrop** — use `lensDisabled={!img}` to defer mounting until the image exists. This also works with 0.1.2, where the renderer stays fixed at mount.
+6. **Late backdrop** — in `auto` mode (`0.1.3+`), supplying `backdrop` or `backdropScene` after mount switches the renderer automatically; use `lensDisabled={!img}` if you prefer to wait until the image ref exists (or for `0.1.2` compatibility).
 7. **Always dispose imperative lenses:** call `lens.dispose()` on unmount to release Blob URLs and shared `<filter>` definitions.
 
 More: API reference https://glascii.dev/llms-full.txt · live benchmarks https://glascii.dev/compare

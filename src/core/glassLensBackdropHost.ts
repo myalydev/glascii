@@ -7,7 +7,10 @@ import type { GlassParams } from '../params.js'
 import type { GlassLensBaker } from './glassLensBakeQueue.js'
 import type { GlassLensFilterInput } from './glassLensFilterHost.js'
 import type { GlassLensCorners } from './glassLensGeometry.js'
-import type { GlassLensMapUrls } from './glassLensMapCache.js'
+import {
+  resolveSupportedGlassCornerShape,
+  type GlassLensMapUrls,
+} from './glassLensMapCache.js'
 import { HostBakes, type SvgMaps } from './hostBakes.js'
 import type { GlassLensSlices } from './glassLensSlices.js'
 import { patchDispersion, type GlassLensMotionTier } from './glassLensSvg.js'
@@ -39,7 +42,7 @@ export interface GlassLensBackdropOverlay {
   readonly bounds?: Element | null
 }
 
-function writeImageRect(el: SVGImageElement, rect: BackdropImageRect): void {
+function writeImageRect(el: SVGImageElement | SVGFEImageElement, rect: BackdropImageRect): void {
   el.setAttribute('x', String(roundSvg(rect.x)))
   el.setAttribute('y', String(roundSvg(rect.y)))
   el.setAttribute('width', String(roundSvg(rect.width)))
@@ -48,6 +51,16 @@ function writeImageRect(el: SVGImageElement, rect: BackdropImageRect): void {
 
 function resolveBackdropHref(img: HTMLImageElement): string {
   return img.currentSrc || img.src || img.getAttribute('src') || ''
+}
+
+function resolveDrawableHref(img: HTMLImageElement | null): string {
+  if (!img) return ''
+  const href = resolveBackdropHref(img)
+  if (!href) return ''
+  if (typeof img.complete === 'boolean') {
+    return img.complete && img.naturalWidth > 0 && img.naturalHeight > 0 ? href : ''
+  }
+  return href
 }
 
 function resolveNaturalSize(img: HTMLImageElement): { readonly w: number; readonly h: number } {
@@ -66,6 +79,7 @@ export interface GlassLensBackdropOptions {
   readonly baker: GlassLensBaker
   readonly mapUrls: GlassLensMapUrls
   readonly sliceMaps?: boolean
+  readonly preserveGradients?: boolean
   readonly backdrop?: HTMLImageElement | null
   readonly overlay?: GlassLensBackdropOverlay | null
   readonly scene?: GlassLensBackdropScene | null
@@ -98,7 +112,8 @@ export class GlassLensBackdropHost {
   private filterSeq = 0
   private saturation = 1
   private motion: GlassLensMotionTier | null = null
-  private svgImageEl: SVGImageElement | null = null
+  private preserveGradients: boolean
+  private svgImageEl: SVGImageElement | SVGFEImageElement | null = null
   private svgOverlayEl: SVGImageElement | null = null
   private sceneGroupEl: SVGGElement | null = null
   private tintRectEl: SVGRectElement | null = null
@@ -109,17 +124,67 @@ export class GlassLensBackdropHost {
   private lastOverlayRect: BackdropImageRect | null = null
   private active = true
   private disposed = false
-  private readonly onBackdropLoad = () => {
+  private readonly onBackdropChange = () => {
     if (!this.disposed) this.syncBackdrop()
+  }
+
+  private listenBackdrop(backdrop: HTMLImageElement | null): void {
+    if (!backdrop) return
+    backdrop.addEventListener('load', this.onBackdropChange, { passive: true })
+    backdrop.addEventListener('error', this.onBackdropChange, { passive: true })
+  }
+
+  private unlistenBackdrop(backdrop: HTMLImageElement | null): void {
+    if (!backdrop) return
+    backdrop.removeEventListener('load', this.onBackdropChange)
+    backdrop.removeEventListener('error', this.onBackdropChange)
+  }
+
+  private commitRender(mutate?: () => void): void {
+    const prevBackdrop = this.backdrop
+    const prevOverlay = this.overlay
+    const prevScene = this.scene
+    const prevMotion = this.motion
+    const prevSaturation = this.saturation
+    const prevGradients = this.preserveGradients
+    const prevTint = this.tint
+    const prevLens = this.lastLens
+    const prevBaked = this.baked
+    const prevLiveBox = this.liveBox
+    mutate?.()
+    try {
+      if (this.host && this.baked) this.renderSvg()
+    } catch (error) {
+      this.backdrop = prevBackdrop
+      this.overlay = prevOverlay
+      this.scene = prevScene
+      this.motion = prevMotion
+      this.saturation = prevSaturation
+      this.preserveGradients = prevGradients
+      this.tint = prevTint
+      this.lastLens = prevLens
+      this.baked = prevBaked
+      this.liveBox = prevLiveBox
+      throw error
+    }
+    if (this.backdrop !== prevBackdrop && this.host) {
+      this.unlistenBackdrop(prevBackdrop)
+      this.listenBackdrop(this.backdrop)
+    }
   }
 
   constructor(id: string, options: GlassLensBackdropOptions) {
     this.id = id
     this.bakes = new HostBakes('backdrop', id, options)
+    this.preserveGradients = options.preserveGradients === true
     this.backdrop = options.backdrop ?? null
     this.overlay = options.overlay?.href ? options.overlay : null
     this.scene = options.scene ?? null
     this.tint = options.tint ?? null
+  }
+
+  isAttached(): boolean {
+    return this.host !== null
   }
 
   attach(element: HTMLElement, tint?: string | null): void {
@@ -147,40 +212,168 @@ export class GlassLensBackdropHost {
       layer.setAttribute(BACKDROP_ATTR, 'true')
       layer.setAttribute('aria-hidden', 'true')
       layer.style.cssText =
-        'position:absolute;inset:0;z-index:-1;display:block;border-radius:inherit;overflow:hidden;pointer-events:none'
+        'position:absolute;inset:0;z-index:-1;display:block;border-radius:inherit;corner-shape:inherit;overflow:hidden;pointer-events:none'
       element.prepend(layer)
       this.host = { element, layer, styles }
-      this.backdrop?.addEventListener('load', this.onBackdropLoad, { passive: true })
-      if (this.baked) this.renderSvg()
+      this.listenBackdrop(this.backdrop)
+      if (this.baked) this.commitRender()
     } else if (tint !== undefined) {
       this.setTint(tint)
     }
   }
 
+  configure(
+    state: {
+      readonly backdrop?: HTMLImageElement | null
+      readonly overlay?: GlassLensBackdropOverlay | null
+      readonly scene?: GlassLensBackdropScene | null
+      readonly motion?: GlassLensMotionTier | null
+      readonly saturation?: number
+      readonly preserveGradients?: boolean
+      readonly tint?: string | null
+      readonly optics?: Pick<GlassParams, 'dispersion' | 'frost'>
+      readonly stretch?: {
+        readonly width: number
+        readonly height: number
+        readonly corners?: GlassLensCorners
+      }
+    },
+    forceRender = false,
+  ): void {
+    if (this.disposed) return
+    const nextBackdrop = state.backdrop !== undefined ? state.backdrop : this.backdrop
+    const rawOverlay = state.overlay !== undefined ? state.overlay : this.overlay
+    const nextOverlay = rawOverlay?.href ? rawOverlay : null
+    const nextScene = state.scene !== undefined ? state.scene : this.scene
+    const nextMotion = state.motion !== undefined ? state.motion : this.motion
+    const nextSaturation =
+      state.saturation !== undefined && Number.isFinite(state.saturation) && state.saturation >= 0
+        ? state.saturation
+        : this.saturation
+    const nextGradients =
+      state.preserveGradients !== undefined ? state.preserveGradients : this.preserveGradients
+    const nextTint =
+      state.tint !== undefined
+        ? isTransparentCssColor(state.tint)
+          ? null
+          : state.tint
+        : this.tint
+
+    if (!this.host || !this.baked) {
+      const prevBackdrop = this.backdrop
+      this.backdrop = nextBackdrop
+      this.overlay = nextOverlay
+      this.scene = nextScene
+      this.motion = nextMotion
+      this.saturation = nextSaturation
+      this.preserveGradients = nextGradients
+      this.tint = nextTint
+      if (this.host && nextBackdrop !== prevBackdrop) {
+        this.unlistenBackdrop(prevBackdrop)
+        this.listenBackdrop(nextBackdrop)
+      }
+      return
+    }
+
+    const backdropChanged = nextBackdrop !== this.backdrop
+    const overlayHrefChanged = (nextOverlay?.href ?? '') !== this.lastOverlayHref
+    const overlayBoundsChanged = !overlayHrefChanged && nextOverlay?.bounds !== this.overlay?.bounds
+    const sceneChanged = nextScene !== this.scene
+    const motionChanged = nextMotion !== this.motion
+    const saturationChanged = nextSaturation !== this.saturation
+    const gradientsChanged = nextGradients !== this.preserveGradients
+    const tintChanged = nextTint !== this.tint
+
+    let nextLiveBox = this.liveBox
+    let stretchChanged = false
+    if (state.stretch) {
+      const w = Math.max(1, state.stretch.width)
+      const h = Math.max(1, state.stretch.height)
+      const nextCorners = state.stretch.corners ? { ...state.stretch.corners } : this.baked.corners
+      const current = this.activeBox()
+      if (
+        !current ||
+        Math.abs(current.width - w) >= 0.05 ||
+        Math.abs(current.height - h) >= 0.05 ||
+        !cornersClose(current.corners, nextCorners)
+      ) {
+        stretchChanged = true
+        nextLiveBox = {
+          width: w,
+          height: h,
+          corners: nextCorners,
+          cornerShape: this.baked.cornerShape,
+        }
+      }
+    }
+
+    const nextLens = state.optics
+      ? { dispersion: state.optics.dispersion, frost: state.optics.frost }
+      : this.lastLens
+    const sameBlur = this.lastLens.frost === nextLens.frost
+    const opticsChanged = !sameBlur || this.lastLens.dispersion !== nextLens.dispersion
+
+    const structuralChange =
+      (forceRender && nextScene !== null) ||
+      backdropChanged ||
+      overlayHrefChanged ||
+      sceneChanged ||
+      motionChanged ||
+      saturationChanged ||
+      gradientsChanged ||
+      stretchChanged
+    const patchedOptics =
+      !structuralChange &&
+      opticsChanged &&
+      !nextScene &&
+      sameBlur &&
+      this.filterEl !== null &&
+      (nextMotion !== null ||
+        patchDispersion(this.filterEl, this.baked.maps.maxOffset, nextLens.dispersion))
+
+    if (structuralChange || (opticsChanged && !patchedOptics)) {
+      this.commitRender(() => {
+        this.backdrop = nextBackdrop
+        this.overlay = nextOverlay
+        this.scene = nextScene
+        this.motion = nextMotion
+        this.saturation = nextSaturation
+        this.preserveGradients = nextGradients
+        this.tint = nextTint
+        if (stretchChanged) this.liveBox = nextLiveBox
+        if (opticsChanged) this.lastLens = nextLens
+      })
+      return
+    }
+
+    if (patchedOptics) {
+      this.lastLens = nextLens
+    }
+    if (overlayBoundsChanged || patchedOptics || forceRender) {
+      const prevOverlay = this.overlay
+      this.overlay = nextOverlay
+      try {
+        this.syncBackdrop()
+      } catch (error) {
+        this.overlay = prevOverlay
+        throw error
+      }
+    }
+    if (tintChanged) {
+      this.setTint(nextTint)
+    }
+  }
+
   setBackdrop(backdrop: HTMLImageElement | null): void {
-    if (this.disposed || backdrop === this.backdrop) return
-    if (this.host) this.backdrop?.removeEventListener('load', this.onBackdropLoad)
-    this.backdrop = backdrop
-    if (this.host) this.backdrop?.addEventListener('load', this.onBackdropLoad, { passive: true })
-    if (this.host && this.baked) this.renderSvg()
+    this.configure({ backdrop })
   }
 
   setOverlay(overlay: GlassLensBackdropOverlay | null): void {
-    if (this.disposed) return
-    const next = overlay?.href ? overlay : null
-    if (next?.href === this.overlay?.href && next?.bounds === this.overlay?.bounds) return
-    const hrefChanged = (next?.href ?? '') !== this.lastOverlayHref
-    this.overlay = next
-    if (!this.host || !this.baked) return
-    if (hrefChanged) this.renderSvg()
-    else this.syncBackdrop()
+    this.configure({ overlay })
   }
 
   setScene(scene: GlassLensBackdropScene | null): void {
-    if (this.disposed || scene === this.scene) return
-    // Commit the callback only after the candidate markup and its first sync succeed.
-    if (this.baked && this.host) this.renderSvg(scene)
-    this.scene = scene
+    this.configure({ scene })
   }
 
   setActive(active: boolean): void {
@@ -191,16 +384,17 @@ export class GlassLensBackdropHost {
 
   /** Interactive tiers reuse the original maps. Return to null for full quality. */
   setMotion(tier: GlassLensMotionTier | null): void {
-    if (this.disposed || tier === this.motion) return
-    this.motion = tier
-    if (this.host && this.baked) this.renderSvg()
+    this.configure({ motion: tier })
   }
 
   /** Saturate the filtered image and scene, leaving authored content and tint alone. */
   setSaturation(value: number): void {
-    if (this.disposed || !Number.isFinite(value) || value < 0 || this.saturation === value) return
-    this.saturation = value
-    if (this.baked && this.host) this.renderSvg()
+    if (!Number.isFinite(value) || value < 0) return
+    this.configure({ saturation: value })
+  }
+
+  setPreserveGradients(value: boolean): void {
+    this.configure({ preserveGradients: value })
   }
 
   setTint(tint: string | null): void {
@@ -215,21 +409,24 @@ export class GlassLensBackdropHost {
   /** Apply live values synchronously so a rapid change back to the original value is never skipped. */
   setOptics({ dispersion, frost }: Pick<GlassParams, 'dispersion' | 'frost'>): boolean {
     if (this.disposed || !this.baked) return false
-    const sameBlur = this.lastLens.frost === frost
-    if (sameBlur && this.lastLens.dispersion === dispersion) return false
-    const scalesOnly =
-      !this.scene &&
-      sameBlur &&
-      this.filterEl &&
-      (this.motion !== null ||
-        patchDispersion(this.filterEl, this.baked.maps.maxOffset, dispersion))
-    this.lastLens = { dispersion, frost }
-    if (scalesOnly) this.syncBackdrop()
-    else this.renderSvg()
+    if (this.lastLens.frost === frost && this.lastLens.dispersion === dispersion) return false
+    this.configure({ optics: { dispersion, frost } })
     return true
   }
 
-  async update(input: GlassLensFilterInput): Promise<boolean> {
+  async update(
+    input: GlassLensFilterInput,
+    getState?: () => {
+      readonly backdrop?: HTMLImageElement | null
+      readonly overlay?: GlassLensBackdropOverlay | null
+      readonly scene?: GlassLensBackdropScene | null
+      readonly motion?: GlassLensMotionTier | null
+      readonly saturation?: number
+      readonly preserveGradients?: boolean
+      readonly tint?: string | null
+      readonly optics?: Pick<GlassParams, 'dispersion' | 'frost'>
+    },
+  ): Promise<boolean> {
     if (this.disposed) return false
     const key = opticalKey(input, input.lens)
     const { dispersion, frost } = input.lens
@@ -237,35 +434,60 @@ export class GlassLensBackdropHost {
     if (this.baked?.key === key && box?.width === input.width && box.height === input.height) {
       // A → B → A must invalidate B even when the installed maps already match A.
       this.bakes.cancel()
-      if (!this.setOptics(input.lens)) {
-        if (this.scene) this.renderSvg()
+      const extra = getState?.()
+      if (extra) {
+        this.configure(
+          {
+            ...extra,
+            optics: extra.optics ?? { dispersion, frost },
+          },
+          true,
+        )
+      } else if (!this.setOptics(input.lens)) {
+        if (this.scene) this.commitRender()
         else this.syncBackdrop()
       }
       return true
     }
 
+    const cornerShape = resolveSupportedGlassCornerShape(input.cornerShape)
     return await this.bakes.svg(input, (maps) => {
-      const previous = this.baked
-      const previousLens = this.lastLens
-      const previousBox = this.liveBox
-      this.lastLens = { dispersion, frost }
-      this.baked = {
-        key,
-        width: input.width,
-        height: input.height,
-        corners: { ...input.corners },
-        ellipse: input.ellipse === true,
-        maps,
-      }
-      this.liveBox = null
-      try {
-        this.renderSvg()
-      } catch (error) {
-        this.baked = previous
-        this.lastLens = previousLens
-        this.liveBox = previousBox
-        throw error
-      }
+      const extra = getState?.()
+      const lens = extra?.optics ?? { dispersion, frost }
+      this.commitRender(() => {
+        if (extra) {
+          if (extra.backdrop !== undefined) this.backdrop = extra.backdrop
+          if (extra.overlay !== undefined) {
+            this.overlay = extra.overlay?.href ? extra.overlay : null
+          }
+          if (extra.scene !== undefined) this.scene = extra.scene
+          if (extra.motion !== undefined) this.motion = extra.motion
+          if (
+            extra.saturation !== undefined &&
+            Number.isFinite(extra.saturation) &&
+            extra.saturation >= 0
+          ) {
+            this.saturation = extra.saturation
+          }
+          if (extra.preserveGradients !== undefined) {
+            this.preserveGradients = extra.preserveGradients
+          }
+          if (extra.tint !== undefined) {
+            this.tint = isTransparentCssColor(extra.tint) ? null : extra.tint
+          }
+        }
+        this.lastLens = { dispersion: lens.dispersion, frost: lens.frost }
+        this.baked = {
+          key,
+          width: input.width,
+          height: input.height,
+          corners: { ...input.corners },
+          cornerShape,
+          ellipse: input.ellipse === true,
+          maps,
+        }
+        this.liveBox = null
+      })
     })
   }
 
@@ -276,6 +498,7 @@ export class GlassLensBackdropHost {
       width: this.baked.width,
       height: this.baked.height,
       corners: this.baked.corners,
+      cornerShape: this.baked.cornerShape,
     }
   }
 
@@ -286,20 +509,13 @@ export class GlassLensBackdropHost {
    */
   stretchTo(width: number, height: number, corners?: GlassLensCorners): boolean {
     if (this.disposed || !this.baked) return false
-    const w = Math.max(1, width)
-    const h = Math.max(1, height)
-    const nextCorners = corners ? { ...corners } : this.baked.corners
-    const current = this.activeBox()
-    if (
-      current &&
-      Math.abs(current.width - w) < 0.05 &&
-      Math.abs(current.height - h) < 0.05 &&
-      cornersClose(current.corners, nextCorners)
-    ) {
-      return true
-    }
-    this.liveBox = { width: w, height: h, corners: nextCorners }
-    if (this.host) this.renderSvg()
+    this.configure({
+      stretch: {
+        width,
+        height,
+        ...(corners ? { corners } : {}),
+      },
+    })
     return true
   }
 
@@ -360,22 +576,25 @@ export class GlassLensBackdropHost {
         if (boundsRect.width > 0 && boundsRect.height > 0) {
           overlayRect = computeOverlayImageRect(boundsRect, lensRect, box.width, box.height)
         }
+      } else {
+        overlayRect = { x: 0, y: 0, width: box.width, height: box.height }
       }
     }
 
     return { bg, overlay: overlayRect }
   }
 
-  private renderSvg(scene = this.scene): void {
+  private renderSvg(): void {
     const host = this.host
     const baked = this.baked
     const box = this.activeBox()
+    const scene = this.scene
     if (!host || !baked || !box) return
-    const href = this.backdrop ? resolveBackdropHref(this.backdrop) : ''
+    const href = resolveDrawableHref(this.backdrop)
     const overlayHref = this.overlay?.href ?? ''
     const fallbackRect: BackdropImageRect = { x: 0, y: 0, width: box.width, height: box.height }
-    const measured = this.measureSceneRects()
-    const bgRect = this.backdrop ? (measured.bg ?? fallbackRect) : null
+    const measured = href || overlayHref ? this.measureSceneRects() : { bg: null, overlay: null }
+    const bgRect = href ? (measured.bg ?? fallbackRect) : null
     const overlayRect = overlayHref ? (measured.overlay ?? fallbackRect) : null
     const seq = ++this.filterSeq
     const filterId = `${this.id}-f-${seq}`
@@ -391,32 +610,45 @@ export class GlassLensBackdropHost {
       motion: this.motion,
       tint: this.tint,
       bgRect,
+      preserveGradients: this.preserveGradients,
       overlayRect,
       scene,
     })
+    const prevClip = host.layer.style.clipPath
+    const prevWebkitClip = host.layer.style.getPropertyValue('-webkit-clip-path')
+    const prevCornerShape = host.layer.style.getPropertyValue('corner-shape')
+    const previous = host.layer.firstChild
+    const layerCornerShape = baked.ellipse ? 'round' : (box.cornerShape ?? 'round')
     host.layer.style.clipPath = layerClip
     host.layer.style.setProperty('-webkit-clip-path', layerClip)
+    host.layer.style.setProperty('corner-shape', layerCornerShape)
     // Atomic innerHTML swap guarantees WebKit parses <svg> fresh and invalidates its filter tree.
-    const previous = scene ? host.layer.firstChild : null
     host.layer.innerHTML = markup
 
     // Scene code may need a connected group to measure. Roll back the actual
-    // subtree before the pending image leases are released on a failed sync.
+    // subtree and outer clip before pending image leases are released on a failed sync.
     const group = host.layer.querySelector<SVGGElement>('[data-glascii-scene]')
     if (scene && group) {
       try {
         scene.sync(group, box.width, box.height)
       } catch (error) {
+        host.layer.style.clipPath = prevClip
+        if (prevWebkitClip) host.layer.style.setProperty('-webkit-clip-path', prevWebkitClip)
+        else host.layer.style.removeProperty('-webkit-clip-path')
+        if (prevCornerShape) host.layer.style.setProperty('corner-shape', prevCornerShape)
+        else host.layer.style.removeProperty('corner-shape')
         if (previous) host.layer.replaceChildren(previous)
         else host.layer.replaceChildren()
         throw error
       }
     }
-    this.svgImageEl = host.layer.querySelector<SVGImageElement>('[data-glascii-img]')
+    this.svgImageEl = host.layer.querySelector<SVGImageElement | SVGFEImageElement>(
+      '[data-glascii-img]',
+    )
     this.svgOverlayEl = host.layer.querySelector<SVGImageElement>('[data-glascii-overlay]')
     // Avoid reparsing and copying full image data URLs through the markup parser.
-    this.svgImageEl?.setAttribute('href', href)
-    this.svgOverlayEl?.setAttribute('href', overlayHref)
+    if (href) this.svgImageEl?.setAttribute('href', href)
+    if (overlayHref) this.svgOverlayEl?.setAttribute('href', overlayHref)
     this.sceneGroupEl = group
     this.tintRectEl = host.layer.querySelector<SVGRectElement>('[data-glascii-tint]')
     this.filterEl = host.layer.querySelector<SVGFilterElement>('filter')
@@ -429,21 +661,28 @@ export class GlassLensBackdropHost {
   syncBackdrop(): void {
     const box = this.activeBox()
     if (!this.active || !this.host || !this.baked || !box) return
-    const href = this.backdrop ? resolveBackdropHref(this.backdrop) : ''
+    const href = resolveDrawableHref(this.backdrop)
     const overlayHref = this.overlay?.href ?? ''
     if (
       href !== this.lastHref ||
       overlayHref !== this.lastOverlayHref ||
-      (this.backdrop !== null && !this.svgImageEl) ||
+      (href !== '' && !this.svgImageEl) ||
+      (href === '' && this.svgImageEl !== null) ||
       (overlayHref !== '' && !this.svgOverlayEl) ||
       (this.scene !== null && !this.sceneGroupEl)
     ) {
-      this.renderSvg()
+      this.commitRender()
       return
     }
-    if (this.backdrop || overlayHref) {
+    let prevRect: BackdropImageRect | null = null
+    let wroteBg = false
+    let prevOverlayRect: BackdropImageRect | null = null
+    let wroteOverlay = false
+    if (href || overlayHref) {
       const measured = this.measureSceneRects()
       if (this.svgImageEl && measured.bg && !rectsClose(this.lastRect, measured.bg)) {
+        prevRect = this.lastRect
+        wroteBg = true
         this.lastRect = measured.bg
         writeImageRect(this.svgImageEl, measured.bg)
       }
@@ -452,12 +691,28 @@ export class GlassLensBackdropHost {
         measured.overlay &&
         !rectsClose(this.lastOverlayRect, measured.overlay)
       ) {
+        prevOverlayRect = this.lastOverlayRect
+        wroteOverlay = true
         this.lastOverlayRect = measured.overlay
         writeImageRect(this.svgOverlayEl, measured.overlay)
       }
     }
     if (this.scene && this.sceneGroupEl) {
-      this.scene.sync(this.sceneGroupEl, box.width, box.height)
+      try {
+        this.scene.sync(this.sceneGroupEl, box.width, box.height)
+      } catch (error) {
+        if (wroteBg) {
+          this.lastRect = prevRect
+          if (prevRect && this.svgImageEl) writeImageRect(this.svgImageEl, prevRect)
+        }
+        if (wroteOverlay) {
+          this.lastOverlayRect = prevOverlayRect
+          if (prevOverlayRect && this.svgOverlayEl) {
+            writeImageRect(this.svgOverlayEl, prevOverlayRect)
+          }
+        }
+        throw error
+      }
     }
   }
 
@@ -473,7 +728,7 @@ export class GlassLensBackdropHost {
     const host = this.host
     if (!host) return
     this.host = null
-    this.backdrop?.removeEventListener('load', this.onBackdropLoad)
+    this.unlistenBackdrop(this.backdrop)
     host.layer.remove()
     this.svgImageEl = null
     this.svgOverlayEl = null

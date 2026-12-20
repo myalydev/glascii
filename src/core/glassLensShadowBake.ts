@@ -2,8 +2,11 @@
 
 import {
   clamp01,
+  createGlassLensGeometryScratch,
   ellipseDistance,
+  lensDistance,
   roundedBoxDistance,
+  smoothStep,
   type GlassLensCornerExponent,
   type GlassLensCorners,
 } from './glassLensGeometry.js'
@@ -243,6 +246,50 @@ export function* packGlassLensInnerShadows(
           if (m > 0) target[t * 3 + channel] = (target[t * 3 + channel] ?? 0) + amount * m
         }
       }
+    }
+  }
+  // Fade exterior corner spandrels past 1.5 px..4.5 px to match displacement and rim lighting.
+  const outerFadeStart = 1.5
+  const outerFadeEnd = 4.5
+  const safeDensity = Number.isFinite(box.density) && box.density > 0 ? box.density : 1
+  const hx = (Number.isFinite(box.width) && box.width > 0 ? box.width : 1) * 0.5
+  const hy = (Number.isFinite(box.height) && box.height > 0 ? box.height : 1) * 0.5
+  const maxCorner = Math.max(
+    corners.topLeft,
+    corners.topRight,
+    corners.bottomRight,
+    corners.bottomLeft,
+  )
+  if (ellipse || maxCorner > 0) {
+    const quadrantsOnly = maxCorner <= Math.min(hx, hy)
+    const scratch = createGlassLensGeometryScratch()
+    const pxRow = new Float64Array(mapWidth)
+    for (let i = 0; i < mapWidth; i += 1) pxRow[i] = (i + 0.5) / safeDensity - hx
+    for (let j = 0; j < mapHeight; j += 1) {
+      const py = (j + 0.5) / safeDensity - hy
+      if (!ellipse && Math.abs(py) <= hy - maxCorner) continue
+      const rowOffset = j * mapWidth
+      for (let i = 0; i < mapWidth; i += 1) {
+        const px = pxRow[i] ?? 0
+        if (!ellipse && Math.abs(px) <= hx - maxCorner) continue
+        const d = ellipse
+          ? ellipseDistance(px, py, hx, hy)
+          : lensDistance(px, py, hx, hy, corners, n, quadrantsOnly, scratch)
+        if (d <= outerFadeStart) continue
+        const mask = d >= outerFadeEnd ? 0 : 1 - smoothStep(outerFadeStart, outerFadeEnd, d)
+        const t = rowOffset + i
+        if (stride === 1) {
+          if (added) added[t] = (added[t] ?? 0) * mask
+          if (taken) taken[t] = (taken[t] ?? 0) * mask
+        } else {
+          const base = t * 3
+          for (let channel = 0; channel < 3; channel += 1) {
+            if (added) added[base + channel] = (added[base + channel] ?? 0) * mask
+            if (taken) taken[base + channel] = (taken[base + channel] ?? 0) * mask
+          }
+        }
+      }
+      if ((j & 63) === 0) yield
     }
   }
   let lightMax = 0

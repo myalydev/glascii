@@ -27,6 +27,9 @@ export interface GlassLensFilterInput {
   frost: number
   margin?: number
   tentDispersion?: boolean
+  preserveGradients?: boolean
+  /** Photo bounds for the inline host. It sets the URL on the parsed feImage. */
+  backdropImage?: { x: number; y: number; width: number; height: number; composite: boolean }
 }
 
 export type GlassLensMotionTier = 'lens' | 'refraction' | 'frost'
@@ -121,7 +124,9 @@ function glassLensFilterMarkup(input: GlassLensFilterInput): string {
   const scales = bendScales(input.maxOffset, input.dispersion, input.tentDispersion)
   const box = `x="${n(input.x)}" y="${n(input.y)}" width="${n(input.width)}" height="${n(input.height)}"`
   const region = `x="${n(input.x - margin)}" y="${n(input.y - margin)}" width="${n(input.width + 2 * margin)}" height="${n(input.height + 2 * margin)}"`
-  const source = sigma > 0 ? 'frost' : 'SourceGraphic'
+  const plate = input.backdropImage
+  const base = plate ? 'backdrop' : 'SourceGraphic'
+  const source = sigma > 0 ? 'frost' : base
   const bend = (index: number, result: string) =>
     `<feDisplacementMap in="${source}" in2="bend" scale="${scales[index]}" xChannelSelector="R" yChannelSelector="G" result="${result}"/>`
   const only = (row: string, from: string, result: string) =>
@@ -133,7 +138,11 @@ function glassLensFilterMarkup(input: GlassLensFilterInput): string {
     `<feComposite in="${from}" in2="${map}" operator="arithmetic" k1="0" k2="1" k3="${n(amount)}" k4="0" result="${result}"/>`
   const parts = [
     `<filter id="${input.id}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB" ${region}>`,
-    sigma > 0 ? `<feGaussianBlur in="SourceGraphic" stdDeviation="${n(sigma)}" result="frost"/>` : '',
+    plate
+      ? `<feImage data-glascii-img x="${n(plate.x)}" y="${n(plate.y)}" width="${n(plate.width)}" height="${n(plate.height)}" preserveAspectRatio="none" result="${plate.composite ? 'plate' : 'backdrop'}"/>`
+      : '',
+    plate?.composite ? '<feComposite in="SourceGraphic" in2="plate" operator="over" result="backdrop"/>' : '',
+    sigma > 0 ? `<feGaussianBlur in="${base}" stdDeviation="${n(sigma)}" result="frost"/>` : '',
   ]
   // Display-P3 immunity: carry X in grey and Y in alpha until one final feColorMatrix unpack with A=1.
   if (input.displacementYHref) {
@@ -150,8 +159,16 @@ function glassLensFilterMarkup(input: GlassLensFilterInput): string {
       `<feColorMatrix in="bendRaw" type="matrix" values="${GREY_254_SLOPE} 0 0 0 0 0 0 0 ${ALPHA_HALF_PACK_SLOPE} ${ALPHA_HALF_PACK_INTERCEPT} 0 0 0 0 0 0 0 0 0 1" result="bend"/>`,
     )
   }
+  const mix = (a: string, b: string, weight: number, result: string) =>
+    `<feComposite in="${a}" in2="${b}" operator="arithmetic" k2="${weight}" k3="${1 - weight}" result="${result}"/>`
+  const applyCoverage = (rgbResult: string, alphaResult: string) => [
+    `<feColorMatrix in="${alphaResult}" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -1 1" result="invAlpha"/>`,
+    '<feFlood flood-color="#000000" result="alphaOne"/>',
+    `<feComposite in="${rgbResult}" in2="alphaOne" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="rgbOpaque"/>`,
+    '<feComposite in="rgbOpaque" in2="invAlpha" operator="arithmetic" k1="0" k2="1" k3="-1" k4="0" result="lens"/>',
+  ]
   if (scales.length > 1) {
-    if (scales.length === TENT_TAPS.length) {
+    if (scales.length === TENT_TAPS.length && !input.preserveGradients) {
       let acc = ''
       TENT_TAPS.forEach((tap, idx) => {
         const dName = `t${idx}`
@@ -164,21 +181,44 @@ function glassLensFilterMarkup(input: GlassLensFilterInput): string {
         if (idx === 0) {
           acc = mName
         } else {
-          const next = idx === TENT_TAPS.length - 1 ? 'lens' : `a${idx}`
+          const next = idx === TENT_TAPS.length - 1 ? 'rgbSum' : `a${idx}`
           parts.push(`<feComposite in="${acc}" in2="${mName}" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="${next}"/>`)
           acc = next
         }
       })
-    } else {
       parts.push(
-        bend(0, 'bentRed'),
-        bend(1, 'bentGreen'),
-        bend(2, 'bentBlue'),
+        mix('t0', 't4', 0.5, 'aOuter'),
+        mix('t1', 't3', 0.5, 'aInner'),
+        mix('aOuter', 'aInner', 1 / 3, 'aSide'),
+        mix('aSide', 't2', 2 / 3, 'avgAlpha'),
+        ...applyCoverage('rgbSum', 'avgAlpha'),
+      )
+    } else {
+      if (scales.length === TENT_TAPS.length) {
+        // Blend at full intensity before extracting each channel. Quantizing
+        // five separately weighted colors loses steps even on a flat field.
+        // Equivalent tent weights are R = (1,3,2)/6, G = (1,4,1)/6, B = (2,3,1)/6.
+        parts.push(
+          ...scales.map((_, i) => bend(i, `t${i}`)),
+          mix('t4', 't3', 2 / 5, 'outerRed'),
+          mix('outerRed', 't2', 5 / 6, 'bentRed'),
+          mix('t1', 't3', 1 / 2, 'outerGreen'),
+          mix('outerGreen', 't2', 1 / 3, 'bentGreen'),
+          mix('t0', 't1', 2 / 5, 'outerBlue'),
+          mix('outerBlue', 't2', 5 / 6, 'bentBlue'),
+        )
+      } else {
+        parts.push(bend(0, 'bentRed'), bend(1, 'bentGreen'), bend(2, 'bentBlue'))
+      }
+      parts.push(
         only('1 0 0 0 0 0 0 0 0 0 0 0 0 0 0', 'bentRed', 'red'),
         only('0 0 0 0 0 0 1 0 0 0 0 0 0 0 0', 'bentGreen', 'green'),
         only('0 0 0 0 0 0 0 0 0 0 0 0 1 0 0', 'bentBlue', 'blue'),
-        '<feBlend in="red" in2="green" mode="screen" result="redGreen"/>',
-        '<feBlend in="redGreen" in2="blue" mode="screen" result="lens"/>',
+        '<feComposite in="red" in2="green" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="redGreen"/>',
+        '<feComposite in="redGreen" in2="blue" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="rgbSum"/>',
+        mix('red', 'green', 0.5, 'rgAlpha'),
+        mix('rgAlpha', 'blue', 2 / 3, 'avgAlpha'),
+        ...applyCoverage('rgbSum', 'avgAlpha'),
       )
     }
   } else {
@@ -186,8 +226,11 @@ function glassLensFilterMarkup(input: GlassLensFilterInput): string {
   }
   let current = 'lens'
   if (input.lightHref && input.lightMax > 0) {
+    // Strip opaque alpha from unlit pixels so transparent glass interiors stay clear.
     parts.push(
-      image(input.lightHref, 'light'),
+      image(input.lightHref, 'lightRaw'),
+      '<feColorMatrix in="lightRaw" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -0.3333 -0.3334 -0.3333 0 1" result="lightMask"/>',
+      '<feComposite in="lightRaw" in2="lightMask" operator="arithmetic" k1="0" k2="1" k3="-1" k4="0" result="light"/>',
       composite(current, 'light', input.lightMax, 'lit'),
     )
     current = 'lit'

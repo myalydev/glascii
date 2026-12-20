@@ -32,8 +32,8 @@ Import `glascii/core` pinned to an exact version in `<script type="module">` so 
   import {
     mountGlassLens,
     supportsGlassLensBackdrop,
-  } from 'https://cdn.jsdelivr.net/npm/glascii@0.1.4/dist/core/index.js'
-  // Backup CDN if needed: 'https://esm.sh/glascii@0.1.4/core'
+  } from 'https://cdn.jsdelivr.net/npm/glascii@0.1.5/dist/core/index.js'
+  // Backup CDN if needed: 'https://esm.sh/glascii@0.1.5/core'
 </script>
 ```
 
@@ -43,7 +43,7 @@ Import `glascii/core` pinned to an exact version in `<script type="module">` so 
 - **Safari / iOS / macOS WebKit apps (e.g. Safari, iOS browsers, ChatGPT macOS app)**: WebKit ignores `backdrop-filter: url(#...)` over arbitrary HTML DOM, **but** supports real inline-SVG optical refraction when `backdrop: bgImgElement` (`HTMLImageElement` only — never `<video>`) is passed to `mountGlassLens(...)`.
   - **CRITICAL WebKit rule**: the `backdrop` path renders an opaque inline-SVG copy of the photo inside the lens, which **hides HTML DOM text underneath the lens**. Pass `backdrop: bgImg` **only** on photo-led posters where the glass sits over photography without crossing DOM typography.
   - For kinetic typography sweeps, video reels, or glass crossing text over photos, omit `backdrop` (WebKit keeps the clean bevel path) and display a quiet, dismissible 1-line note in the studio bar (outside the artboard): *"Open this file in Chrome, Arc, or Edge for full live glass refraction over moving text & video."*
-  - **Renderer is fixed at mount**: if a user uploads or swaps media and you switch between bevel and `backdrop` modes, call `lens.dispose()` and remount `mountGlassLens(...)`.
+  - **Automatic renderer switching**: in default `renderer: 'auto'` mode, updating `backdrop` (or `backdropScene`) via `lens.update({ backdrop })` automatically transitions Safari and Firefox between `'safari'` bevels and `'backdrop'` inline-SVG refraction.
 - **Sandboxed AI previews (Claude Desktop Artifacts / ChatGPT Canvas)**: Sandboxed iframes may block external CDN scripts. Always give the user the single `.html` file to save and double-click in Chrome. **Never silently downgrade to fake CSS `backdrop-filter: blur()` and present it as real Glascii refraction.**
 
 ---
@@ -143,7 +143,7 @@ Profile on the target device and use these techniques to reduce work during moti
 import {
   mountGlassLens,
   supportsGlassLensBackdrop,
-} from 'https://cdn.jsdelivr.net/npm/glascii@0.1.4/dist/core/index.js'
+} from 'https://cdn.jsdelivr.net/npm/glascii@0.1.5/dist/core/index.js'
 
 await document.fonts.ready
 

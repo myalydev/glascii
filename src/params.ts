@@ -87,7 +87,9 @@ function clamp(value: number, min: number, max: number, fallback: number): numbe
 }
 
 /** Clamp every optical lens parameter into its valid range and wrap `lightAngle`. */
-export function normalizeGlassParams(params: Partial<GlassParams>): GlassParams {
+export function normalizeGlassParams(params: {
+  readonly [K in keyof GlassParams]?: GlassParams[K] | undefined
+}): GlassParams {
   const next: GlassParams = { ...GLASS_DEFAULTS }
   for (const spec of GLASS_PARAM_RANGES) {
     const value = params[spec.key]

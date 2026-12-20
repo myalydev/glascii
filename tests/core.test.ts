@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { buildLayerClipCss } from '../src/core/backdropGeometry.js'
+import { ellipseDistance, roundedBoxDistance } from '../src/core/glassLensGeometry.js'
 import {
   analyticalGlassLensSlicePlan,
   bakeGlassLensMaps,
@@ -63,6 +65,56 @@ describe('optical field, 9-slice atlas, and SVG markup', () => {
       expect(maps.displacement[i]).toBe(maps.displacement[i + 1])
       expect(maps.displacement[i]).toBe(maps.displacement[i + 2])
     }
+    // Exterior corner spandrels past 4.5 px outside the rounded corner fade to neutral.
+    expect(maps.displacement[0]).toBe(127)
+    expect(maps.displacement[3]).toBe(191)
+    expect(maps.light?.[0] ?? 0).toBe(0)
+    expect(maps.shade?.[0] ?? 255).toBe(255)
+
+    // Custom plus-lighter and plus-darker inner shadows also fade to neutral past 4.5 px.
+    const shadowed = bakeGlassLensMaps({
+      ...baseInput,
+      innerShadows: [
+        { mode: 'plus-lighter', amount: [0.4, 0.2, 0.1], offsetX: 0, offsetY: 0, blur: 4, spread: 0 },
+        { mode: 'plus-darker', amount: [0.5, 0.5, 0.5], offsetX: 0, offsetY: 0, blur: 4, spread: 0 },
+      ],
+    })
+    const hx = baseInput.width * 0.5
+    const hy = baseInput.height * 0.5
+    const exponent = glassLensCornerExponent('round')
+    for (let y = 0; y < shadowed.height; y += 1) {
+      for (let x = 0; x < shadowed.width; x += 1) {
+        const d = roundedBoxDistance(x + 0.5 - hx, y + 0.5 - hy, hx, hy, baseInput.corners, exponent)
+        if (d < 4.5) continue
+        const o = (y * shadowed.width + x) * 4
+        expect(shadowed.displacement[o]).toBe(127)
+        expect(shadowed.displacement[o + 3]).toBe(191)
+        expect(shadowed.light[o]).toBe(0)
+        expect(shadowed.light[o + 1]).toBe(0)
+        expect(shadowed.light[o + 2]).toBe(0)
+        expect(shadowed.shade[o]).toBe(255)
+        expect(shadowed.shade[o + 1]).toBe(255)
+        expect(shadowed.shade[o + 2]).toBe(255)
+      }
+    }
+
+    // Square ellipse: true resolves circular geometry even when input corners are 0.
+    const squareZero = {
+      width: 128,
+      height: 128,
+      corners: { topLeft: 0, topRight: 0, bottomRight: 0, bottomLeft: 0 },
+      params: GLASS_PRESETS.prism.params,
+      density: 1,
+      ellipse: true,
+    }
+    const squareCircle = {
+      ...squareZero,
+      corners: { topLeft: 64, topRight: 64, bottomRight: 64, bottomLeft: 64 },
+      ellipse: false,
+    }
+    expect(bakeGlassLensMaps(squareZero)).toEqual(bakeGlassLensMaps(squareCircle))
+    expect(analyticalGlassLensSlicePlan(squareZero)).toBeNull()
+    expect(ellipseDistance(0, 0, 64, 64)).toBe(-64)
   })
 
   test('analyticalGlassLensSlicePlan shrinks wide lenses into compact 9-slice atlases', () => {
@@ -103,6 +155,14 @@ describe('optical field, 9-slice atlas, and SVG markup', () => {
     expect(full).toContain('result="t4"') // 5-tap spectral tent
     expect(full).toContain('result="lit"')
     expect(full).toContain('result="shaded"')
+
+    const precise = glassLensFilterVariantMarkup({ ...svgInput, preserveGradients: true }, 'full')
+    expect(full).toContain('result="m4"')
+    expect(precise).not.toContain('result="m4"')
+    expect(precise).toContain('result="bentGreen"')
+    expect(precise.split('<feDisplacementMap ').length - 1).toBe(5)
+    expect(precise).toContain('in="SourceGraphic" in2="bend"')
+    expect(precise).not.toContain('data-glascii-img')
 
     const lensTier = glassLensFilterVariantMarkup(svgInput, 'lens')
     expect(lensTier).not.toContain('result="t4"')
@@ -169,6 +229,14 @@ describe('optical field, 9-slice atlas, and SVG markup', () => {
         true,
       ),
     ).toContain('<ellipse ')
+    const uniform = { topLeft: 24, topRight: 24, bottomRight: 24, bottomLeft: 24 }
+    expect(buildGlassClipShapeMarkup(100, 80, uniform, false, 'bevel')).toContain('L100 24')
+    expect(buildGlassClipShapeMarkup(100, 80, uniform, false, 'squircle')).toContain('<path ')
+    expect(buildLayerClipCss(100, 80, uniform, false, 'round')).toBe(
+      'inset(0 round 24px 24px 24px 24px)',
+    )
+    expect(buildLayerClipCss(100, 80, uniform, false, 'bevel')).toContain("path('M24 0H76L100 24")
+    expect(buildLayerClipCss(100, 80, uniform, false, 'squircle')).toContain("path('M24 0H76L")
   })
 
   test('supportsGlassLensBackdrop distinguishes desktop Chromium from Safari, Firefox, and iOS', () => {

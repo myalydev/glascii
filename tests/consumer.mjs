@@ -50,7 +50,17 @@ try {
     [
       'dom',
       'es2022,dom,dom.iterable',
-      "import {mountGlassLens,createGlassLensBaker} from 'glascii/mount'; mountGlassLens(document.body,{lazy:true,baker:createGlassLensBaker({workerFactory:()=>new Worker('worker.js')})}).dispose()",
+      `import {mountGlassLens,createGlassLensBaker} from 'glascii/mount'
+       import {resolveGlassParams,normalizeGlassParams,type MountGlassLensOptions} from 'glascii/core'
+       const opt: MountGlassLensOptions = {depth: 20}
+       opt.depth = 40
+       resolveGlassParams(opt)
+       normalizeGlassParams(opt)
+       const reset: MountGlassLensOptions = {depth: undefined, preserveGradients: undefined}
+       resolveGlassParams(reset)
+       const handle = mountGlassLens(document.body,{...opt,lazy:true,preserveGradients:undefined,baker:createGlassLensBaker({workerFactory:()=>new Worker('worker.js')})})
+       handle.update({depth: undefined, preserveGradients: undefined})
+       handle.dispose()`,
     ],
     [
       'params',
@@ -64,9 +74,11 @@ try {
        import {mountGlassLens} from 'glascii/mount'
        import {createRef} from 'react'
        const ref = createRef<HTMLButtonElement>()
-       function save(backdrop?: HTMLImageElement, depth?: number, loading?: boolean) {
-         mountGlassLens(document.body, {backdrop}).dispose()
-         const props: GlassProps<'button'> = {as: 'button', ref, backdrop, depth, lensDisabled: loading}
+       function save(backdrop?: HTMLImageElement, depth?: number, loading?: boolean, preserveGradients?: boolean) {
+         const handle = mountGlassLens(document.body, {backdrop, preserveGradients})
+         handle.update({preserveGradients: undefined, tint: undefined, frost: undefined})
+         handle.dispose()
+         const props: GlassProps<'button'> = {as: 'button', ref, backdrop, depth, preserveGradients, lensDisabled: loading}
          return <Glass {...props} aria-busy={loading} onClick={e => e.currentTarget.form?.reset()} />
        }
        // @ts-expect-error An anchor ref cannot be used for a button.

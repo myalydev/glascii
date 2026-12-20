@@ -60,7 +60,9 @@ export function isGlassPreset(value: unknown): value is GlassPreset {
 
 /** Resolve optical parameters by layering explicit overrides onto an optional preset. */
 export function resolveGlassParams(
-  options?: Partial<GlassParams> & { readonly preset?: GlassPreset },
+  options?: {
+    readonly [K in keyof GlassParams]?: GlassParams[K] | undefined
+  } & { readonly preset?: GlassPreset | undefined },
 ): GlassParams {
   const base = options?.preset && isGlassPreset(options.preset)
     ? GLASS_PRESETS[options.preset].params

@@ -98,13 +98,17 @@ function* safariLensMapSteps(input: GlassLensFieldInput): Generator<void, GlassL
     return { width, height, light: null, bevelMask: null, bevelBg: null }
   }
 
-  const corners = resolveCssCornerRadii(input.corners, { width: safeWidth, height: safeHeight })
-  const n = glassLensCornerExponent(input.cornerShape)
+  const squareEllipse = input.ellipse === true && Math.abs(safeWidth - safeHeight) <= 0.5
+  const circleRadius = Math.min(safeWidth, safeHeight) * 0.5
+  const corners = squareEllipse
+    ? { topLeft: circleRadius, topRight: circleRadius, bottomRight: circleRadius, bottomLeft: circleRadius }
+    : resolveCssCornerRadii(input.corners, { width: safeWidth, height: safeHeight })
+  const n = squareEllipse ? 2 : glassLensCornerExponent(input.cornerShape)
   const hx = safeWidth / 2
   const hy = safeHeight / 2
   const maxCorner = Math.max(corners.topLeft, corners.topRight, corners.bottomRight, corners.bottomLeft)
   const quadrantsOnly = maxCorner <= Math.min(hx, hy)
-  const ellipse = input.ellipse === true && Math.abs(safeWidth - safeHeight) > 0.5
+  const ellipse = input.ellipse === true && !squareEllipse
   const bevel = GLASS_BEVEL_PX
   const depth = Math.max(1, params.depth)
   const effectiveDepth = Math.max(1, Math.min(depth, Math.min(hx, hy)))

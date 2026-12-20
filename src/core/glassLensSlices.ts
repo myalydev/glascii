@@ -69,7 +69,16 @@ export function analyticalGlassLensSlicePlan(
   if (input.innerShadows && input.innerShadows.length > 0) return null
   const fullWidth = Math.max(1, Math.round(input.width * input.density))
   const fullHeight = Math.max(1, Math.round(input.height * input.density))
-  const corners = resolveCssCornerRadii(input.corners, { width: input.width, height: input.height })
+  const circleRadius = Math.min(input.width, input.height) * 0.5
+  const corners =
+    input.ellipse === true
+      ? {
+          topLeft: circleRadius,
+          topRight: circleRadius,
+          bottomRight: circleRadius,
+          bottomLeft: circleRadius,
+        }
+      : resolveCssCornerRadii(input.corners, { width: input.width, height: input.height })
   const reach = Math.max(GLASS_BEVEL_PX, input.params.depth)
   const band = (cornerA: number, cornerB: number) =>
     Math.ceil((Math.max(cornerA, cornerB, reach) + GLASS_BEVEL_PX) * input.density) + 2

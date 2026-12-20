@@ -9,6 +9,7 @@ import {
   type GlassLensMotionTier,
 } from '../core/glassLensSvg.js'
 import { resolveGlassParams } from '../presets.js'
+import type { GlassParams } from '../params.js'
 import { lensRoot } from '../core/lensRoot.js'
 import { opticalKey } from '../core/mapKey.js'
 import { canStretchAtlas } from '../core/pieces.js'
@@ -37,6 +38,7 @@ export function mountRenderer(
 ): GlassLensHandle {
   const mapUrls = opts.mapUrls ?? 'object'
   const sliceMaps = opts.sliceMaps === true
+  const preserveGradients = opts.preserveGradients !== false
 
   const filter =
     renderer === 'svg'
@@ -45,6 +47,7 @@ export function mountRenderer(
           baker,
           mapUrls,
           sliceMaps,
+          preserveGradients,
           ...(opts.variants ? { variants: opts.variants } : {}),
         })
       : null
@@ -56,6 +59,7 @@ export function mountRenderer(
           baker,
           mapUrls,
           sliceMaps,
+          preserveGradients,
           backdrop: opts.backdrop ?? null,
           overlay: opts.backdropOverlay ?? null,
           scene: opts.backdropScene ?? null,
@@ -104,17 +108,39 @@ export function mountRenderer(
     const input = measureInput(element, opts, width, height, Boolean(safari))
     const { corners, density, lens: params } = input
     const saturation = readSaturation()
+    const nextGradients = opts.preserveGradients !== false
 
-    // These setters may run user scene code. Keep them inside the same error and
-    // retry path as map generation, including an explicit refresh after failure.
-    if (backdropHost) {
-      backdropHost.setScene(opts.backdropScene ?? null)
-      backdropHost.setBackdrop(opts.backdrop ?? null)
-      backdropHost.setOverlay(opts.backdropOverlay ?? null)
-      backdropHost.setMotion(opts.motion ?? null)
-      backdropHost.setSaturation(saturation)
+    // Filter-only edits neither invalidate maps nor compete with a pending bake,
+    // while any superseded or throwing update must cancel older in-flight bakes first.
+    const key = opticalKey(input, params, Boolean(safari))
+    const target = { width, height, key }
+    const matchesPending =
+      !force && pending !== null && pending.key === key && sameBox(pending, target)
+    if (!matchesPending) cancelPending()
+
+    const backdropTint = syncTint(opts, force)
+    const readBackdropState = (
+      tint = backdropTint,
+      optics: Pick<GlassParams, 'dispersion' | 'frost'> = params,
+    ) => ({
+      scene: opts.backdropScene ?? null,
+      backdrop: opts.backdrop ?? null,
+      overlay: opts.backdropOverlay ?? null,
+      motion: opts.motion ?? null,
+      saturation: readSaturation(),
+      preserveGradients: opts.preserveGradients !== false,
+      tint,
+      optics,
+    })
+
+    // User scene synchronization runs inside backdropHost.configure / update. Keep all
+    // setters inside the same error and retry path as map generation.
+    try {
+      filter?.setPreserveGradients(nextGradients, width, height)
+    } catch (error) {
+      cancelPending()
+      throw error
     }
-    syncTint(opts, force)
     safari?.attach(element, params, saturation, opts.orientation)
     if (filter) {
       const css = installed
@@ -126,34 +152,52 @@ export function mountRenderer(
       }
     }
 
-    // Filter-only edits neither invalidate maps nor compete with a pending bake.
-    const key = opticalKey(input, params, Boolean(safari))
-    const target = { width, height, key }
-    if (!force && pending?.key === key && sameBox(pending, target)) return false
-    cancelPending()
+    // The pending backdrop bake reads the latest options at install time.
+    // Applying them to the current SVG here would break rollback if scene sync fails.
+    if (matchesPending) return false
     if (!force && installed?.key === key) {
-      const reuse =
-        sameBox(installed, target) ||
-        (!opts.ellipse &&
-          canStretchAtlas(svgHost?.getSlices() ?? null, width, height, density) &&
-          (filter
-            ? liveStretch?.stretchTo(filter, width, height)
-            : backdropHost?.stretchTo(width, height, corners)))
-      if (reuse) {
-        svgHost?.setOptics(params, width, height)
-        installed = target
-        return true
+      const sameSize = sameBox(installed, target)
+      const canStretch =
+        !sameSize &&
+        !opts.ellipse &&
+        canStretchAtlas(svgHost?.getSlices() ?? null, width, height, density)
+      if (sameSize || canStretch) {
+        if (filter) {
+          if (sameSize || liveStretch?.stretchTo(filter, width, height)) {
+            filter.setOptics(params, width, height)
+            installed = target
+            return true
+          }
+        } else if (backdropHost) {
+          backdropHost.configure({
+            ...readBackdropState(),
+            ...(canStretch ? { stretch: { width, height, corners } } : {}),
+          })
+          installed = target
+          return true
+        } else {
+          installed = target
+          return true
+        }
       }
     }
 
     pending = target
     const optionsAtStart = opts
     try {
-      if (!(await host.update(input)) || disposed || pending !== target) return false
+      const applied = backdropHost
+        ? await backdropHost.update(input, () =>
+            readBackdropState(
+              opts === optionsAtStart ? backdropTint : syncTint(opts, false),
+              opts === optionsAtStart ? params : resolveGlassParams(opts),
+            ),
+          )
+        : await host.update(input)
+      if (!applied || disposed || pending !== target) return false
       installed = target
-      const latest = opts === optionsAtStart ? params : resolveGlassParams(opts)
-      if (latest !== params) svgHost?.setOptics(latest, width, height)
       if (filter) {
+        const latest = opts === optionsAtStart ? params : resolveGlassParams(opts)
+        if (latest !== params) filter.setOptics(latest, width, height)
         liveStretch?.reset()
         backdropCss = glassLensBackdrop(id, latest, readSaturation())
         styles.setBackdrop(backdropCss)

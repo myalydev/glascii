@@ -9,7 +9,7 @@ https://github.com/user-attachments/assets/f60f0782-4c5a-4dc0-bb83-0d0168bc385b
 
 Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filter>` and CSS `backdrop-filter`. Zero WebGL and zero runtime dependencies. The full build measures about 25.4 KB gzip with esbuild minification and React external.
 
-[**Interactive Playground**](https://glascii.dev) · [**Live Benchmarks**](https://glascii.dev/compare) · [**Docs**](https://glascii.dev/docs) · [**React examples**](https://glascii.dev/components)
+[**Interactive Playground**](https://glascii.dev) · [**Live Benchmarks**](https://glascii.dev/compare) · [**Docs**](https://glascii.dev/docs) · [**Components**](https://glascii.dev/components)
 
 ---
 
@@ -69,7 +69,7 @@ export function Submit({ loading, disabled, children, ...props }: SubmitProps) {
 }
 ```
 
-The [progress example](https://glascii.dev/components#progress) shows how to display a known total or an indeterminate wait. The examples are editable React code and use the same `Glass` component.
+The [components gallery](https://glascii.dev/components) provides 13 interactive HTML + JS and React examples built with the same optical engine.
 
 ### Vanilla DOM / Vue / Svelte / Solid / Astro (zero React import)
 
@@ -101,13 +101,13 @@ Automatic updates report failures through `onBakeError` or the console. Use `awa
 | Preset | Profile | Best for |
 | :--- | :--- | :--- |
 | `clear` | Crisp refractive bevel (`refraction: 0.85`, `dispersion: 0.4`, `frost: 1`) | Navbars, buttons, floating toolbars |
-| `prism` | High-dispersion rim (`refraction: 1`, `dispersion: 0.95`, `frost: 0`) | Switches, sliders, video HUDs, hero lenses |
+| `prism` | High-dispersion rim (`refraction: 1`, `dispersion: 0.95`, `frost: 0`) | Switches, sliders, video HUDs, hero lenses (the `glascii.dev` hero pairs `preset="prism"` with `saturation={1.24}`) |
 | `frost` | Soft frosted interior (`refraction: 0.72`, `dispersion: 0.3`, `frost: 14`) | Cards, notifications, sheets over busy imagery |
 
 | Engine | `lens.renderer` | Rendering pipeline |
 | :--- | :--- | :--- |
 | Chrome, Edge, Arc, Brave (desktop & Android) | `'svg'` | Native `backdrop-filter: url(#filter)` refraction over live DOM, 5-tap dispersion, 9-slice resize |
-| Safari, iOS Safari, Firefox + `backdrop` image | `'backdrop'` | Inline-SVG optical refraction & 5-tap dispersion clipped to corners |
+| Safari, iOS Safari, Firefox + `backdrop` or `backdropScene` | `'backdrop'` | Inline-SVG optical refraction & 5-tap dispersion clipped to corners |
 | Safari, iOS Safari, Firefox over arbitrary DOM | `'safari'` | Zero-child-DOM curved specular bevel & live frost via shared Constructable Stylesheet |
 
 ## Comparison
@@ -137,6 +137,7 @@ Automatic updates report failures through `onBakeError` or the console. Use `awa
 | `cornerShape` | `'round' \| 'squircle' \| 'bevel'` | `'round'` | Circular arc, continuous superellipse, or chamfer |
 | `ellipse` | `boolean` | `false` | Inscribed ellipse SDF for circles and pills |
 | `lazy` | `boolean` | `false` | Start once within 256 CSS px of the viewport. Falls back to eager mounting without `IntersectionObserver` |
+| `preserveGradients` | `boolean` | `true` | Blend full-intensity 5-tap samples before extracting colors (across native DOM, `backdrop` photos, and `backdropScene` content) and feed decoded backdrop photos directly to the inline SVG filter. Pass `false` for pre-weighted 8-bit taps. Updates in place without rebaking maps. |
 | `sliceMaps` | `boolean` | `false` | Reuse eligible SVG atlases when size changes preserve the sampling grid |
 | `saturation` | `number` | `1` | Saturation multiplier for native CSS and inline SVG backdrops |
 | `tint` | `string \| null` | preset tint | Surface tint color (`null` disables tinting) |

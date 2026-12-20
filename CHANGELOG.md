@@ -2,6 +2,13 @@
 
 All notable changes to `glascii` are documented in this file.
 
+## [0.1.5] - 2026-12-20
+
+- Enable `preserveGradients` by default in `<Glass>` and `mountGlassLens`: blend 5-tap chromatic samples at full dynamic range across native DOM, `backdrop` photos, and procedural `backdropScene` content, and feed decoded `backdrop` photos directly into the inline SVG `<filter>` (`<feImage>`). Pass `preserveGradients: false` to use pre-weighted 8-bit taps.
+- Preserve coverage alpha across 3-tap and 5-tap chromatic recombination and unlit specular rim regions so translucent scenes and images keep consistent opacity across dispersion levels.
+- Fade exterior corner spandrels smoothly to neutral between `1.5 px` and `4.5 px` outside the rounded SDF boundary (retaining the `1.5 px` antialiasing bleed) across displacement, rim lighting, and `plus-lighter` / `plus-darker` inner shadows to reduce corner bleed during asynchronous radius reductions.
+- Align inline-SVG clipping with `bevel` and `squircle` corner shapes where supported, resolve circular geometry on square `ellipse: true` lenses without requiring explicit CSS `border-radius`, handle unloaded or broken `backdrop` images cleanly, accept `undefined` option resets under TypeScript `exactOptionalPropertyTypes`, and roll back failed scene updates transactionally while cancelling superseded pending bakes.
+
 ## [0.1.4] - 2026-12-14
 
 - Include the original TypeScript files referenced by the JavaScript and declaration maps in the npm package.

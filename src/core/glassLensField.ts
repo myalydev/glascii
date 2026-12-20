@@ -68,8 +68,12 @@ function* lensMapStepsRaw(
   const safeWidth = Number.isFinite(input.width) && input.width > 0 ? input.width : 1
   const safeHeight = Number.isFinite(input.height) && input.height > 0 ? input.height : 1
   const safeDensity = Number.isFinite(input.density) && input.density > 0 ? input.density : 1
-  const corners = resolveCssCornerRadii(input.corners, { width: safeWidth, height: safeHeight })
-  const n = glassLensCornerExponent(input.cornerShape)
+  const squareEllipse = input.ellipse === true && Math.abs(safeWidth - safeHeight) <= 0.5
+  const circleRadius = Math.min(safeWidth, safeHeight) * 0.5
+  const corners = squareEllipse
+    ? { topLeft: circleRadius, topRight: circleRadius, bottomRight: circleRadius, bottomLeft: circleRadius }
+    : resolveCssCornerRadii(input.corners, { width: safeWidth, height: safeHeight })
+  const n = squareEllipse ? 2 : glassLensCornerExponent(input.cornerShape)
   const fullWidth = axes ? axes.fullWidth : Math.max(1, Math.round(safeWidth * safeDensity))
   const fullHeight = axes ? axes.fullHeight : Math.max(1, Math.round(safeHeight * safeDensity))
   const width = axes ? axes.xs.length : fullWidth
@@ -80,7 +84,7 @@ function* lensMapStepsRaw(
   const maxCorner = Math.max(corners.topLeft, corners.topRight, corners.bottomRight, corners.bottomLeft)
   const quadrantsOnly = maxCorner <= Math.min(hx, hy)
   // Circles use the rounded-rect field so their rim matches rounded-square geometry.
-  const ellipse = input.ellipse === true && Math.abs(safeWidth - safeHeight) > 0.5
+  const ellipse = input.ellipse === true && !squareEllipse
   const bevel = GLASS_BEVEL_PX
   const depth = params.depth
   const reach = Math.max(bevel, depth)
@@ -131,6 +135,10 @@ function* lensMapStepsRaw(
   const rimMaskEnd = -bevel * 0.2
   const ramp2Start = -depth
   const ramp2Span = Math.max(1e-5, -bevel + 1e-4 - ramp2Start)
+  // Keep 1.5px of exterior AA bleed past d=0, then fade corner spandrels to neutral
+  // so shrinking CSS border-radius ahead of an async rebake never unmasks solid rim pixels.
+  const outerFadeStart = 1.5
+  const outerFadeEnd = 4.5
 
   const { x: repeatX, y: repeatY } = axes || ellipse || hasSplay
     ? NO_RUNS
@@ -175,7 +183,8 @@ function* lensMapStepsRaw(
       }
       const px = pxRow[i] ?? 0
       const d = ellipse ? ellipseDistance(px, py, hx, hy) : lensDistance(px, py, hx, hy, corners, n, quadrantsOnly, scratch)
-      if (d < flatBelow) continue
+      if (d < flatBelow || d >= outerFadeEnd) continue
+      const outerMask = d <= outerFadeStart ? 1 : 1 - smoothStep(outerFadeStart, outerFadeEnd, d)
       const radius = scratch.ownerRadius
       const sx = scratch.ownerSx
       const sy = scratch.ownerSy
@@ -200,7 +209,7 @@ function* lensMapStepsRaw(
         nx = ex + (px * inverseCentre - ex) * splay
         ny = ey + (py * inverseCentre - ey) * splay
       }
-      const push = onBevel > 0 ? rimPush + (bevelPush - rimPush) * onBevel : rimPush
+      const push = (onBevel > 0 ? rimPush + (bevelPush - rimPush) * onBevel : rimPush) * outerMask
       const rx = Math.round(127 - nx * push * toChannel)
       const ry = Math.round(127 - ny * push * toChannel)
       displacement[o] = Math.max(0, Math.min(254, rx))
@@ -218,7 +227,7 @@ function* lensMapStepsRaw(
         }
         const ramp2 = d <= ramp2Start ? 0 : clamp01((d - ramp2Start) / ramp2Span)
         const shadeTerm = ramp2 > 0 ? ramp2 * ramp2 * (nx * lx + ny * ly) * 0.05 : 0
-        const value = Math.fround(Math.min(1, Math.max(-1, (rimLight + shadeTerm) * lightIntensity)))
+        const value = Math.fround(Math.min(1, Math.max(-1, (rimLight + shadeTerm) * lightIntensity * outerMask)))
         rimLightField[idx] = value
         if (!hasInnerShadows) {
           if (value > lightMax) lightMax = value

@@ -29,7 +29,12 @@ function readElementCorners(
   width: number,
   height: number,
   explicit?: GlassRadius,
+  ellipse?: boolean,
 ): GlassLensCorners {
+  if (ellipse) {
+    const r = Math.min(width, height) * 0.5
+    return { topLeft: r, topRight: r, bottomRight: r, bottomLeft: r }
+  }
   if (typeof explicit === 'number') {
     const r = Number.isFinite(explicit) && explicit > 0 ? explicit : 0
     return resolveCssCornerRadii(
@@ -77,7 +82,7 @@ export function measureInput(
     opts.density && Number.isFinite(opts.density) && opts.density > 0
       ? opts.density
       : defaultDensity(element)
-  const corners = readElementCorners(element, width, height, opts.radius)
+  const corners = readElementCorners(element, width, height, opts.radius, opts.ellipse)
   return {
     lens: params,
     width,
@@ -107,7 +112,7 @@ export function createSurfaceStyles(
 
   let lastClass = element.className
   let lastImage = style.backgroundImage
-  function syncTint(opts: MountGlassLensOptions, force: boolean): void {
+  function syncTint(opts: MountGlassLensOptions, force: boolean): string | null {
     const changed =
       style.getPropertyValue('background-color') !== lastColor ||
       style.getPropertyPriority('background-color') !== lastPriority
@@ -131,10 +136,12 @@ export function createSurfaceStyles(
         ? GLASS_PRESETS[opts.preset].tint
         : null
     const tint = opts.tint === undefined ? preset : opts.tint
+    let backdropTint: string | null = null
     if (backdropHost) {
       // Own transparency here so the same restoration contract covers all renderers.
       styles.set('background-color', 'transparent')
-      backdropHost.attach(element, tint ?? (hasColor ? authorColor : null))
+      backdropTint = tint ?? (hasColor ? authorColor : null)
+      if (!backdropHost.isAttached()) backdropHost.attach(element, backdropTint)
     } else if (tint === null) {
       styles.restore('background-color')
     } else {
@@ -142,6 +149,7 @@ export function createSurfaceStyles(
     }
     lastColor = style.getPropertyValue('background-color')
     lastPriority = style.getPropertyPriority('background-color')
+    return backdropTint
   }
 
   return { styles, syncTint }

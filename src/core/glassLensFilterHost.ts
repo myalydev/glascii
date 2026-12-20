@@ -31,6 +31,7 @@ export interface GlassLensFilterOptions {
   baker: GlassLensBaker
   mapUrls: GlassLensMapUrls
   sliceMaps?: boolean
+  preserveGradients?: boolean
   variants?: readonly GlassLensFilterVariant[]
   root?: Document | ShadowRoot
 }
@@ -81,6 +82,7 @@ export class GlassLensFilter {
   private elements: Partial<Record<GlassLensFilterVariant, SVGFilterElement>> | null = null
   private svgInput: SvgInput | null = null
   private tier: GlassLensMotionTier | null = null
+  private preserveGradients: boolean
   private slices: GlassLensSlices | null = null
   private bakedBox: { width: number; height: number } | null = null
   private disposed = false
@@ -88,6 +90,7 @@ export class GlassLensFilter {
   constructor(id: string, options: GlassLensFilterOptions) {
     this.id = id
     this.options = options
+    this.preserveGradients = options.preserveGradients === true
     this.bakes = new HostBakes('svg', id, options)
     this.mountedVariants =
       options.variants && options.variants.length > 0
@@ -106,6 +109,7 @@ export class GlassLensFilter {
         width: input.width,
         height: input.height,
         ...maps,
+        preserveGradients: this.preserveGradients,
         dispersion: input.lens.dispersion,
         // Frost stays in CSS backdrop-filter blur() so edges mirror instead of ringing dark.
         frost: 0,
@@ -151,6 +155,19 @@ export class GlassLensFilter {
 
   getBakedBox(): { readonly width: number; readonly height: number } | null {
     return this.bakedBox
+  }
+
+  setPreserveGradients(value: boolean, width: number, height: number): void {
+    if (this.disposed || this.preserveGradients === value) return
+    this.preserveGradients = value
+    const input = this.svgInput
+    const elements = this.elements
+    const full = elements?.full
+    if (!input || !elements || !full) return
+    input.preserveGradients = value
+    const element = parseFilter({ ...input, width, height }, 'full', full.id)
+    full.replaceWith(element)
+    elements.full = element
   }
 
   /** Only the full filter uses dispersion. Rebuild it only when the tap count changes. */
