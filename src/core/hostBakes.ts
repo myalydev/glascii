@@ -16,6 +16,7 @@ export type SvgMaps = Pick<
   SvgInput,
   | 'displacementHref'
   | 'displacementYHref'
+  | 'strips'
   | 'slices'
   | 'lightHref'
   | 'shadeHref'
@@ -48,6 +49,7 @@ function fieldInput(input: GlassLensFilterInput, kind: HostKind): GlassLensField
     ...(shadows?.length ? { innerShadows: shadows } : {}),
     params: input.lens,
     density: input.density,
+    ...(input.displacementStrips ? { displacementStrips: true } : {}),
   }
 }
 
@@ -93,24 +95,40 @@ export class HostBakes {
         slice: this.options.sliceMaps === true,
       }))
     if (!maps || generation !== this.generation) return false
-    return this.maps.replace(
-      this.options.mapUrls,
-      [maps.displacement, maps.displacementY, maps.light, maps.shade],
-      ([displacementHref, displacementYHref, lightHref, shadeHref]) => {
-        install({
-          displacementHref,
-          displacementYHref,
-          lightHref,
-          shadeHref,
-          slices: maps.slices,
-          maxOffset: maps.maxOffset,
-          lightMax: maps.lightMax,
-          shadeMax: maps.shadeMax,
-          shadowShade: maps.shadowShade,
-        })
-        this.images = maps
-      },
-    )
+    let decoded = false
+    const replace = (extra: Blob[]) =>
+      this.maps.replace(
+        this.options.mapUrls,
+        [maps.displacement, maps.displacementY, maps.light, maps.shade, ...extra],
+        ([displacementHref, displacementYHref, lightHref, shadeHref, ...urls]) => {
+          decoded = true
+          const [xCol, xRow, xCenter, yCol, yRow, yCenter] = urls
+          install({
+            displacementHref,
+            displacementYHref,
+            ...(xCol && xRow && xCenter && yCol && yRow && yCenter
+              ? { strips: { x: [xCol, xRow, xCenter], y: [yCol, yRow, yCenter] } }
+              : {}),
+            lightHref,
+            shadeHref,
+            slices: maps.slices,
+            maxOffset: maps.maxOffset,
+            lightMax: maps.lightMax,
+            shadeMax: maps.shadeMax,
+            shadowShade: maps.shadowShade,
+          })
+          this.images = maps
+        },
+      )
+    if (!maps.strips) return replace([])
+    try {
+      return await replace([...maps.strips.x, ...maps.strips.y])
+    } catch (error) {
+      // A failed strip decode must not displace the last good lens.
+      if (decoded) throw error
+      if (generation !== this.generation) return false
+      return replace([])
+    }
   }
 
   async safari(

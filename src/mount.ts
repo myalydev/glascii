@@ -36,12 +36,16 @@ export interface MountGlassLensOptions extends OptionalGlassParams {
   readonly radius?: GlassRadius | undefined
   /** Superellipse corner exponent keyword ('round' | 'squircle' | 'bevel'). */
   readonly cornerShape?: GlassLensCornerShape | undefined
-  /** Use an inscribed ellipse SDF (ideal for circular icon buttons and pills). */
+  /** Use an inscribed ellipse. For pills, use a large radius instead. */
   readonly ellipse?: boolean | undefined
   /** Local rotation / mirroring orientation for specular light alignment. */
   readonly orientation?: GlassLensOrientation | undefined
   /** Reuse analytical atlas maps on compatible SVG and image-backed resizes. */
   readonly sliceMaps?: boolean | undefined
+  /** Encode compact displacement strips for frequently resized two-axis slice maps. */
+  readonly displacementStrips?: boolean | undefined
+  /** Return true only for opaque images that cover the lens throughout its travel. */
+  readonly opaqueBackdrop?: ((href: string) => boolean) | undefined
   /** Preserve subtle gradients by blending before channel extraction and sampling photos directly (default true). */
   readonly preserveGradients?: boolean | undefined
   /** Report an automatic bake failure. Explicit refresh() also exposes failures to its caller. */

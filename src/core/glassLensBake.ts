@@ -15,6 +15,7 @@ import {
 } from './glassLensPack.js'
 import { analyticalGlassLensSlicePlan, sliceGlassLensMaps, type GlassLensSlices } from './glassLensSlices.js'
 import type { GlassLensBakeRequest, GlassLensBakeResponse } from './glassLensBakeProtocol.js'
+import type { LensStrips } from './pieces.js'
 
 export interface GlassLensBakedImages {
   width: number
@@ -25,6 +26,7 @@ export interface GlassLensBakedImages {
   shadowShade: boolean
   displacement: Blob
   displacementY: Blob | null
+  strips?: { x: LensStrips<Blob>; y: LensStrips<Blob> }
   light: Blob | null
   shade: Blob | null
   slices?: GlassLensSlices
@@ -128,24 +130,44 @@ export async function bakeGlassLensSafariImagesOnPage(
 
 function finalizeRawAndEncode(
   raw: GlassLensMaps,
-  input: Pick<GlassLensFieldInput, 'width' | 'height'>,
+  input: Pick<GlassLensFieldInput, 'width' | 'height' | 'displacementStrips'>,
   slice: boolean,
   atlas: GlassLensSlices | undefined,
   page?: { signal?: AbortSignal },
 ): Promise<GlassLensBakedImages> {
   if (atlas) {
-    return encodeSvgMaps({ ...raw, ...splitGlassLensOpaqueXY(raw.displacement) }, atlas, page)
+    return encodeSvgMaps({ ...raw, ...splitGlassLensOpaqueXY(raw.displacement) }, atlas, page, input.displacementStrips)
   }
   const sliced = slice ? sliceGlassLensMaps(raw, input.width, input.height) : null
-  if (sliced) return encodeSvgMaps(sliced.maps, sliced.slices, page)
+  if (sliced) return encodeSvgMaps(sliced.maps, sliced.slices, page, input.displacementStrips)
   packGlassLensGreyAlphaInPlace(raw.displacement)
   return encodeSvgMaps(raw, undefined, page)
+}
+
+// atlasLines puts the repeated samples first. Copy whole RGBA texels, retaining
+// both guard pixels and the full sampling pitch on the non-stretched axis.
+function encodeStrips(
+  pixels: Uint8ClampedArray<ArrayBuffer>,
+  width: number,
+  height: number,
+): Promise<LensStrips<Blob>> {
+  const column = new Uint8ClampedArray(height * 4)
+  for (let y = 0; y < height; y++) {
+    const start = y * width * 4
+    column.set(pixels.subarray(start, start + 4), y * 4)
+  }
+  return Promise.all([
+    encodeMap(column, 1, height),
+    encodeMap(pixels.subarray(0, width * 4), width, 1),
+    encodeMap(pixels.subarray(0, 4), 1, 1),
+  ])
 }
 
 async function encodeSvgMaps(
   maps: GlassLensMaps,
   slices: GlassLensSlices | undefined,
   page?: { signal?: AbortSignal },
+  split = false,
 ): Promise<GlassLensBakedImages> {
   const [displacement, displacementY, light, shade] = await encodeList(
     [
@@ -159,6 +181,20 @@ async function encodeSvgMaps(
     page,
   )
   if (!displacement) throw new Error('glass lens: displacement encode failed')
+  let strips: GlassLensBakedImages['strips']
+  if (split && slices?.columns && slices.rows && maps.displacementY) {
+    page?.signal?.throwIfAborted()
+    try {
+      const [x, y] = await Promise.all([
+        encodeStrips(maps.displacement, maps.width, maps.height),
+        encodeStrips(maps.displacementY, maps.width, maps.height),
+      ])
+      strips = { x, y }
+    } catch {
+      // The original full-resolution atlases are sufficient on their own.
+    }
+    page?.signal?.throwIfAborted()
+  }
   return {
     width: maps.width,
     height: maps.height,
@@ -168,6 +204,7 @@ async function encodeSvgMaps(
     shadowShade: maps.shadowShade,
     displacement,
     displacementY: displacementY ?? null,
+    ...(strips ? { strips } : {}),
     light: light ?? null,
     shade: shade ?? null,
     ...(slices ? { slices } : {}),

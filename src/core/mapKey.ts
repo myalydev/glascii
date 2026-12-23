@@ -11,6 +11,7 @@ export function opticalKey(
   const { corners: c, orientation: o } = input
   return JSON.stringify([
     input.density,
+    input.displacementStrips === true,
     c.topLeft,
     c.topRight,
     c.bottomRight,

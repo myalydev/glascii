@@ -27,6 +27,8 @@ export interface GlassLensFieldInput {
   cornerShape?: GlassLensCornerShape
   params: GlassParams
   density: number
+  /** Export repeated displacement samples separately for frequently moving sliced lenses. */
+  displacementStrips?: boolean
   orientation?: GlassLensOrientation
   ellipse?: boolean
   innerShadows?: readonly GlassLensInnerShadow[]

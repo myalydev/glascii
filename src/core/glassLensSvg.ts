@@ -5,7 +5,7 @@ import {
   GLASS_FROST_SIGMA_PER_UNIT,
   type GlassParams,
 } from '../params.js'
-import { glassLensSlicedImage } from './pieces.js'
+import { glassLensSlicedImage, type LensStrips } from './pieces.js'
 import type { GlassLensSlices } from './glassLensSlices.js'
 
 export interface GlassLensFilterInput {
@@ -16,6 +16,7 @@ export interface GlassLensFilterInput {
   height: number
   displacementHref: string
   displacementYHref?: string | null
+  strips?: { x: LensStrips<string>; y: LensStrips<string> }
   slices?: GlassLensSlices
   lightHref: string | null
   shadeHref: string | null
@@ -29,7 +30,7 @@ export interface GlassLensFilterInput {
   tentDispersion?: boolean
   preserveGradients?: boolean
   /** Photo bounds for the inline host. It sets the URL on the parsed feImage. */
-  backdropImage?: { x: number; y: number; width: number; height: number; composite: boolean }
+  backdropImage?: { x: number; y: number; width: number; height: number; composite: boolean; opaque?: boolean }
 }
 
 export type GlassLensMotionTier = 'lens' | 'refraction' | 'frost'
@@ -125,14 +126,20 @@ function glassLensFilterMarkup(input: GlassLensFilterInput): string {
   const box = `x="${n(input.x)}" y="${n(input.y)}" width="${n(input.width)}" height="${n(input.height)}"`
   const region = `x="${n(input.x - margin)}" y="${n(input.y - margin)}" width="${n(input.width + 2 * margin)}" height="${n(input.height + 2 * margin)}"`
   const plate = input.backdropImage
+  // Keep the full source margin for blur and displacement reads. Only the
+  // displaced outputs, and the white flood below, can stop at the lens edge.
+  const bounds = plate?.opaque ? ` ${box}` : ''
+  // Blur can introduce partial coverage at a wallpaper edge. Keep the
+  // general alpha path for it and for all images of unknown opacity.
+  const opaque = plate?.opaque && sigma === 0 && input.preserveGradients
   const base = plate ? 'backdrop' : 'SourceGraphic'
   const source = sigma > 0 ? 'frost' : base
   const bend = (index: number, result: string) =>
-    `<feDisplacementMap in="${source}" in2="bend" scale="${scales[index]}" xChannelSelector="R" yChannelSelector="G" result="${result}"/>`
+    `<feDisplacementMap${bounds} in="${source}" in2="bend" scale="${scales[index]}" xChannelSelector="R" yChannelSelector="G" result="${result}"/>`
   const only = (row: string, from: string, result: string) =>
     `<feColorMatrix in="${from}" type="matrix" values="${row} 0 0 0 1 0" result="${result}"/>`
-  const image = (href: string, result: string) => input.slices
-    ? glassLensSlicedImage(href, input, input.slices, result)
+  const image = (href: string, result: string, strips?: LensStrips<string>) => input.slices
+    ? glassLensSlicedImage(href, input, input.slices, result, strips)
     : `<feImage href="${href}" ${box} preserveAspectRatio="none" result="${result}"/>`
   const composite = (from: string, map: string, amount: number, result: string) =>
     `<feComposite in="${from}" in2="${map}" operator="arithmetic" k1="0" k2="1" k3="${n(amount)}" k4="0" result="${result}"/>`
@@ -147,8 +154,8 @@ function glassLensFilterMarkup(input: GlassLensFilterInput): string {
   // Display-P3 immunity: carry X in grey and Y in alpha until one final feColorMatrix unpack with A=1.
   if (input.displacementYHref) {
     parts.push(
-      image(input.displacementHref, 'bendX'),
-      image(input.displacementYHref, 'bendY'),
+      image(input.displacementHref, 'bendX', input.strips?.x),
+      image(input.displacementYHref, 'bendY', input.strips?.y),
       `<feColorMatrix in="bendY" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ${OPAQUE_Y_TO_ALPHA_SLOPE} 0 0 0 ${OPAQUE_Y_TO_ALPHA_INTERCEPT}" result="bendYA"/>`,
       '<feComposite in="bendX" in2="bendYA" operator="in" result="bendPacked"/>',
       `<feColorMatrix in="bendPacked" type="matrix" values="${GREY_254_SLOPE} 0 0 0 0 0 0 0 ${ALPHA_HALF_PACK_SLOPE} ${ALPHA_HALF_PACK_INTERCEPT} 0 0 0 0 0 0 0 0 0 1" result="bend"/>`,
@@ -215,31 +222,38 @@ function glassLensFilterMarkup(input: GlassLensFilterInput): string {
         only('0 0 0 0 0 0 1 0 0 0 0 0 0 0 0', 'bentGreen', 'green'),
         only('0 0 0 0 0 0 0 0 0 0 0 0 1 0 0', 'bentBlue', 'blue'),
         '<feComposite in="red" in2="green" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="redGreen"/>',
-        '<feComposite in="redGreen" in2="blue" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="rgbSum"/>',
-        mix('red', 'green', 0.5, 'rgAlpha'),
-        mix('rgAlpha', 'blue', 2 / 3, 'avgAlpha'),
-        ...applyCoverage('rgbSum', 'avgAlpha'),
+        `<feComposite in="redGreen" in2="blue" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="${opaque ? 'lens' : 'rgbSum'}"/>`,
       )
+      if (!opaque) {
+        parts.push(
+          mix('red', 'green', 0.5, 'rgAlpha'),
+          mix('rgAlpha', 'blue', 2 / 3, 'avgAlpha'),
+          ...applyCoverage('rgbSum', 'avgAlpha'),
+        )
+      }
     }
   } else {
     parts.push(bend(0, 'lens'))
   }
   let current = 'lens'
   if (input.lightHref && input.lightMax > 0) {
-    // Strip opaque alpha from unlit pixels so transparent glass interiors stay clear.
-    parts.push(
-      image(input.lightHref, 'lightRaw'),
-      '<feColorMatrix in="lightRaw" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -0.3333 -0.3334 -0.3333 0 1" result="lightMask"/>',
-      '<feComposite in="lightRaw" in2="lightMask" operator="arithmetic" k1="0" k2="1" k3="-1" k4="0" result="light"/>',
-      composite(current, 'light', input.lightMax, 'lit'),
-    )
+    parts.push(image(input.lightHref, 'lightRaw'))
+    // Light adds directly to an already opaque pixel. Only transparent
+    // inputs need the alpha mask to keep the unlit interior clear.
+    if (!opaque) {
+      parts.push(
+        '<feColorMatrix in="lightRaw" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -0.3333 -0.3334 -0.3333 0 1" result="lightMask"/>',
+        '<feComposite in="lightRaw" in2="lightMask" operator="arithmetic" k1="0" k2="1" k3="-1" k4="0" result="light"/>',
+      )
+    }
+    parts.push(composite(current, opaque ? 'lightRaw' : 'light', input.lightMax, 'lit'))
     current = 'lit'
   }
   if (input.shadeHref && input.shadeMax > 0) {
     // Inverted shade map over #ffffff so partial coverage subtracts nothing and preserves alpha.
     parts.push(
       image(input.shadeHref, 'shadeMap'),
-      '<feFlood flood-color="#ffffff" result="unshaded"/>',
+      `<feFlood${bounds} flood-color="#ffffff" result="unshaded"/>`,
       '<feComposite in="shadeMap" in2="unshaded" operator="over" result="shade"/>',
       `<feComposite in="${current}" in2="shade" operator="arithmetic" k1="0" k2="1" k3="${n(input.shadeMax)}" k4="${n(-input.shadeMax)}" result="shaded"/>`,
     )

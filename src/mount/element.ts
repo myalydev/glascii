@@ -92,6 +92,7 @@ export function measureInput(
     cornerShape: opts.cornerShape,
     ellipse: opts.ellipse,
     orientation: opts.orientation,
+    ...(opts.sliceMaps && opts.displacementStrips && !safari ? { displacementStrips: true } : {}),
     innerShadows: safari ? undefined : opts.innerShadows,
   }
 }

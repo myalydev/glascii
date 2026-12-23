@@ -14,6 +14,8 @@ describe('Glass JSX ergonomics', () => {
         dispersion={0.7}
         radius={999}
         sliceMaps
+        displacementStrips
+        opaqueBackdrop={() => true}
         preserveGradients
         lazy
         onClick={() => {}}
@@ -28,6 +30,8 @@ describe('Glass JSX ergonomics', () => {
     expect(html).toContain('border-radius:999px')
     expect(html).toContain('>Submit</button>')
     expect(html).not.toContain('sliceMaps')
+    expect(html).not.toContain('opaqueBackdrop')
+    expect(html).not.toContain('displacementStrips')
     expect(html).not.toContain('preserveGradients')
     expect(html).not.toContain('lazy')
   })

@@ -57,7 +57,9 @@ function signature(kind: 'svg' | 'safari', input: GlassLensFieldInput, slice: bo
 function payloadBytes(payload: BakedPayload): number {
   if (payload.kind === 'svg') {
     const { images } = payload
-    return images.displacement.size + (images.displacementY?.size ?? 0) + (images.light?.size ?? 0) + (images.shade?.size ?? 0)
+    const strips = images.strips
+    const extra = strips ? [...strips.x, ...strips.y].reduce((total, blob) => total + blob.size, 0) : 0
+    return extra + images.displacement.size + (images.displacementY?.size ?? 0) + (images.light?.size ?? 0) + (images.shade?.size ?? 0)
   }
   const { images } = payload
   return (images.light?.size ?? 0) + (images.bevelMask?.size ?? 0) + (images.bevelBg?.size ?? 0)

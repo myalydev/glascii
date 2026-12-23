@@ -9,6 +9,7 @@ import type { GlassLensSlices } from './glassLensSlices.js'
 interface CachedSliceTarget {
   readonly image: Element
   readonly crop: Element | null
+  readonly strip: string
   imageX: string
   imageY: string
   imageW: string
@@ -40,12 +41,13 @@ function createElementCache(element: SVGFilterElement, sliced: boolean): Element
   const sliceTargets: CachedSliceTarget[] = []
   const unslicedImages: CachedUnslicedImage[] = []
   if (userSpace) {
-    for (const image of element.querySelectorAll('feImage')) {
+    for (const image of element.querySelectorAll('feImage:not([data-glascii-img])')) {
       if (sliced) {
         const crop = image.nextElementSibling
         sliceTargets.push({
           image,
           crop,
+          strip: image.getAttribute('data-glascii-strip') ?? '',
           imageX: image.getAttribute('x') ?? '',
           imageY: image.getAttribute('y') ?? '',
           imageW: image.getAttribute('width') ?? '',
@@ -81,13 +83,14 @@ function applyStretchToElement(
   width: number,
   height: number,
   slices: GlassLensSlices | null,
+  margin = 0,
 ): void {
   if (!cache.userSpace) return
   if (cache.appliedW === width && cache.appliedH === height) return
   cache.appliedW = width
   cache.appliedH = height
-  const w = String(width)
-  const h = String(height)
+  const w = String(width + 2 * margin)
+  const h = String(height + 2 * margin)
   if (cache.filterW !== w) { cache.filterW = w; element.setAttribute('width', w) }
   if (cache.filterH !== h) { cache.filterH = h; element.setAttribute('height', h) }
   if (slices) {
@@ -101,8 +104,8 @@ function applyStretchToElement(
       const { image, crop } = piece
       const ix = String(image.x)
       const iy = String(image.y)
-      const iw = String(image.width)
-      const ih = String(image.height)
+      const iw = String(target.strip.includes('x') ? crop.width : image.width)
+      const ih = String(target.strip.includes('y') ? crop.height : image.height)
       if (target.imageX !== ix) { target.imageX = ix; target.image.setAttribute('x', ix) }
       if (target.imageY !== iy) { target.imageY = iy; target.image.setAttribute('y', iy) }
       if (target.imageW !== iw) { target.imageW = iw; target.image.setAttribute('width', iw) }
@@ -124,6 +127,40 @@ function applyStretchToElement(
     if (target.width !== w) { target.width = w; target.image.setAttribute('width', w) }
     if (target.height !== h) { target.height = h; target.image.setAttribute('height', h) }
   }
+}
+
+// Reuse the fixed-radius card's SVG between bakes. Replacing the filter
+// automatically drops the old node references and their geometry cache.
+const inlineCards = new WeakMap<SVGFilterElement, (w: number, h: number) => void>()
+
+export function stretchInlineCard(
+  filter: SVGFilterElement,
+  slices: GlassLensSlices,
+  width: number,
+  height: number,
+): boolean {
+  let stretch = inlineCards.get(filter)
+  if (!stretch) {
+    const svg = filter.ownerSVGElement
+    const clip = svg?.querySelector(':scope > defs > clipPath > rect')
+    const background = svg?.querySelector(':scope > g > g[filter] > rect')
+    const tint = svg?.querySelector(':scope > g > [data-glascii-tint]')
+    if (!svg || !clip || !background || !tint) return false
+    const nodes = [svg, clip, background, tint, ...filter.querySelectorAll('feDisplacementMap[width],feFlood[width]')]
+    const margin = -Number(filter.getAttribute('x'))
+    const cache = createElementCache(filter, true)
+    stretch = (w, h) => {
+      for (const node of nodes) {
+        if (w !== cache.appliedW) node.setAttribute('width', String(w))
+        if (h !== cache.appliedH) node.setAttribute('height', String(h))
+      }
+      svg.setAttribute('viewBox', `0 0 ${w} ${h}`)
+      applyStretchToElement(filter, cache, w, h, slices, margin)
+    }
+    inlineCards.set(filter, stretch)
+  }
+  stretch(width, height)
+  return true
 }
 
 export interface GlassLensSliceableHost {

@@ -67,7 +67,7 @@ try {
       'es2022,dom,dom.iterable',
       `import {mountGlassLens,createGlassLensBaker} from 'glascii/mount'
        import {resolveGlassParams,normalizeGlassParams,type MountGlassLensOptions} from 'glascii/core'
-       const opt: MountGlassLensOptions = {depth: 20}
+       const opt: MountGlassLensOptions = {depth: 20, sliceMaps: true, displacementStrips: true, opaqueBackdrop: href => href.endsWith('.jpg')}
        opt.depth = 40
        resolveGlassParams(opt)
        normalizeGlassParams(opt)
@@ -94,7 +94,7 @@ try {
          handle.update({preserveGradients: undefined, tint: undefined, frost: undefined})
          handle.dispose()
          const props: GlassProps<'button'> = {as: 'button', ref, backdrop, depth, preserveGradients, lensDisabled: loading}
-         return <Glass {...props} aria-busy={loading} onClick={e => e.currentTarget.form?.reset()} />
+         return <Glass {...props} displacementStrips opaqueBackdrop={undefined} aria-busy={loading} onClick={e => e.currentTarget.form?.reset()} />
        }
        // @ts-expect-error An anchor ref cannot be used for a button.
        const wrongRef = <Glass as="button" ref={createRef<HTMLAnchorElement>()} />

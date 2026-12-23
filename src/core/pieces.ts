@@ -172,18 +172,31 @@ export function glassLensSlicePieces(
   )
 }
 
+export type LensStrips<T> = readonly [column: T, row: T, center: T]
+
 export function glassLensSlicedImage(
   href: string,
   box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
   slices: GlassLensSlices,
   result: string,
+  strips?: LensStrips<string>,
 ): string {
   const parts: string[] = []
   const merge: string[] = []
-  glassLensSlicePieces(box, slices).forEach(({ image, crop }, piece) => {
+  const pieces = glassLensSlicePieces(box, slices)
+  pieces.forEach(({ image, crop }, piece) => {
     const name = `${result}-${piece}`
+    // In the middle row/column only the first texel repeats. Keep the atlas
+    // origin and extent on the other axis, including fractional edge samples.
+    const column = !slices.capsule && strips && pieces.length === 9 && piece % 3 === 1
+    const row = !slices.capsule && strips && pieces.length === 9 && Math.floor(piece / 3) === 1
+    const url = column ? (row ? strips[2] : strips[0]) : row ? strips[1] : href
+    const axis = column ? (row ? 'xy' : 'x') : row ? 'y' : ''
+    const marker = axis ? ` data-glascii-strip="${axis}"` : ''
+    const width = column ? crop.width : image.width
+    const height = row ? crop.height : image.height
     parts.push(
-      `<feImage href="${href}" x="${image.x}" y="${image.y}" width="${image.width}" height="${image.height}" preserveAspectRatio="none" result="${name}-image"/>`,
+      `<feImage href="${url}"${marker} x="${image.x}" y="${image.y}" width="${width}" height="${height}" preserveAspectRatio="none" result="${name}-image"/>`,
       `<feOffset in="${name}-image" x="${crop.x}" y="${crop.y}" width="${crop.width}" height="${crop.height}" result="${name}"/>`,
     )
     merge.push(`<feMergeNode in="${name}"/>`)

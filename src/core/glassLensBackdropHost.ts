@@ -12,6 +12,7 @@ import { resolveSupportedGlassCornerShape, type GlassLensMapUrls } from './glass
 import { HostBakes, type SvgMaps } from './hostBakes.js'
 import type { GlassLensSlices } from './glassLensSlices.js'
 import { patchDispersion, type GlassLensMotionTier } from './glassLensSvg.js'
+import { stretchInlineCard } from './glassLensLiveStretch.js'
 import { opticalKey } from './mapKey.js'
 import { InlineStyles, isTransparentCssColor } from './inlineStyles.js'
 import {
@@ -77,6 +78,8 @@ export interface GlassLensBackdropOptions {
   readonly baker: GlassLensBaker
   readonly mapUrls: GlassLensMapUrls
   readonly sliceMaps?: boolean
+  /** Return true only for images with opaque coverage over the entire lens. */
+  readonly opaqueBackdrop?: (href: string) => boolean
   readonly preserveGradients?: boolean
   readonly backdrop?: HTMLImageElement | null
   readonly overlay?: GlassLensBackdropOverlay | null
@@ -99,6 +102,8 @@ interface BakedState extends LiveBox {
 export class GlassLensBackdropHost {
   readonly id: string
   private readonly bakes: HostBakes
+  private readonly opaqueBackdrop?: (href: string) => boolean
+  private lastOpaque = false
   private backdrop: HTMLImageElement | null
   private overlay: GlassLensBackdropOverlay | null
   private scene: GlassLensBackdropScene | null
@@ -174,6 +179,7 @@ export class GlassLensBackdropHost {
   constructor(id: string, options: GlassLensBackdropOptions) {
     this.id = id
     this.bakes = new HostBakes('backdrop', id, options)
+    this.opaqueBackdrop = options.opaqueBackdrop
     this.preserveGradients = options.preserveGradients === true
     this.backdrop = options.backdrop ?? null
     this.overlay = options.overlay?.href ? options.overlay : null
@@ -307,7 +313,7 @@ export class GlassLensBackdropHost {
     const sameBlur = this.lastLens.frost === nextLens.frost
     const opticsChanged = !sameBlur || this.lastLens.dispersion !== nextLens.dispersion
 
-    const structuralChange =
+    const rebuild =
       (forceRender && nextScene !== null) ||
       backdropChanged ||
       overlayHrefChanged ||
@@ -315,7 +321,18 @@ export class GlassLensBackdropHost {
       motionChanged ||
       saturationChanged ||
       gradientsChanged ||
-      stretchChanged
+      (this.lastHref !== '' && this.lastOpaque !== (this.opaqueBackdrop?.(this.lastHref) === true))
+    if (
+      !rebuild &&
+      stretchChanged &&
+      nextLiveBox &&
+      !opticsChanged &&
+      !tintChanged &&
+      !overlayBoundsChanged &&
+      this.tryStretch(nextLiveBox)
+    )
+      return
+    const structuralChange = rebuild || stretchChanged
     const patchedOptics =
       !structuralChange &&
       opticsChanged &&
@@ -528,6 +545,35 @@ export class GlassLensBackdropHost {
     return true
   }
 
+  // Reuse a fixed-radius clip only when the scene can update its own geometry.
+  private tryStretch(next: LiveBox): boolean {
+    const current = this.activeBox()
+    const maps = this.baked?.maps
+    const filter = this.filterEl
+    if (
+      !current ||
+      !filter ||
+      !maps?.strips ||
+      !maps.slices ||
+      this.motion === 'frost' ||
+      (this.scene && !this.scene.resizeInPlace) ||
+      !cornersClose(current.corners, next.corners) ||
+      Math.min(next.width, next.height, current.width, current.height) < 2 * next.corners.topLeft ||
+      !stretchInlineCard(filter, maps.slices, next.width, next.height)
+    )
+      return false
+    const previous = this.liveBox
+    this.liveBox = next
+    try {
+      this.syncBackdrop()
+    } catch (error) {
+      this.liveBox = previous
+      stretchInlineCard(filter, maps.slices, current.width, current.height)
+      throw error
+    }
+    return true
+  }
+
   getSlices(): GlassLensSlices | null {
     return this.baked?.maps.slices ?? null
   }
@@ -608,7 +654,9 @@ export class GlassLensBackdropHost {
     const seq = ++this.filterSeq
     const filterId = `${this.id}-f-${seq}`
     const clipId = `${this.id}-c-${seq}`
+    const opaqueBackdrop = !!href && this.opaqueBackdrop?.(href) === true
     const { markup, layerClip } = buildBackdropMarkup({
+      opaqueBackdrop,
       filterId,
       clipId,
       box,
@@ -661,6 +709,7 @@ export class GlassLensBackdropHost {
     this.sceneGroupEl = group
     this.tintRectEl = host.layer.querySelector<SVGRectElement>('[data-glascii-tint]')
     this.filterEl = host.layer.querySelector<SVGFilterElement>('filter')
+    this.lastOpaque = opaqueBackdrop
     this.lastHref = href
     this.lastRect = bgRect
     this.lastOverlayHref = overlayHref

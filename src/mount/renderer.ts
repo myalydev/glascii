@@ -67,6 +67,7 @@ export function mountRenderer(
           mapUrls,
           sliceMaps,
           preserveGradients,
+          opaqueBackdrop: (href) => opts.opaqueBackdrop?.(href) === true,
           backdrop: opts.backdrop ?? null,
           overlay: opts.backdropOverlay ?? null,
           scene: opts.backdropScene ?? null,

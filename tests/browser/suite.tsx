@@ -932,6 +932,116 @@ async function checkOverlayResize(el: HTMLElement, baker: GlassLensBaker) {
   lens.dispose()
 }
 
+async function checkSlicedCards(baker: GlassLensBaker, image: HTMLImageElement) {
+  for (const renderer of ['svg', 'backdrop'] as const) {
+    const el = document.body.appendChild(document.createElement('div'))
+    el.style.cssText =
+      'position:fixed;top:60px;left:64px;width:376px;height:222px;border-radius:34px'
+    let calls = 0
+    let fail = false
+    let badStrip = false
+    const errors: unknown[] = []
+    const lens = mountGlassLens(el, {
+      renderer,
+      baker: {
+        ...baker,
+        bake(...args) {
+          calls++
+          const result = baker.bake(...args)
+          if (!badStrip) return result
+          return result.then((maps) => {
+            if (!maps?.strips) throw new Error('Expected strip data')
+            const [, row, center] = maps.strips.x
+            return {
+              ...maps,
+              strips: { ...maps.strips, x: [new Blob(['invalid PNG']), row, center] as const },
+            }
+          })
+        },
+      },
+      preset: 'prism',
+      backdrop: image,
+      backdropScene: {
+        resizeInPlace: true,
+        renderMarkup: () => '<circle cx="13" cy="13" r="4"/>',
+        sync(group, w, h) {
+          if (fail) throw new Error('resize failed')
+          group.setAttribute('data-size', `${w}x${h}`)
+        },
+      },
+      opaqueBackdrop: (href) => href === image.currentSrc,
+      density: 2,
+      sliceMaps: true,
+      displacementStrips: true,
+      onBakeError: (error) => errors.push(error),
+    })
+    const filter = () =>
+      renderer === 'svg' ? document.getElementById(lens.id) : el.querySelector('filter')
+    const count = () => filter()?.querySelectorAll('[data-glascii-strip]').length
+    await until(filter)
+    const original = filter()
+    check(original && count() === 10, 'missing separate displacement strips')
+    const width = () =>
+      Number(original.getAttribute('width')) + 2 * Number(original.getAttribute('x'))
+    el.style.width = '450px'
+    el.style.height = '250px'
+    await until(() => width() === 450)
+    check(original === filter() && calls === 1, 'two-axis stretch rebuilt the filter')
+    for (const strip of original.querySelectorAll('[data-glascii-strip]')) {
+      const crop = strip.nextElementSibling
+      const axes = strip.getAttribute('data-glascii-strip')
+      if (axes?.includes('x'))
+        check(strip.getAttribute('width') === crop?.getAttribute('width'), 'strip width')
+      if (axes?.includes('y'))
+        check(strip.getAttribute('height') === crop?.getAttribute('height'), 'strip height')
+    }
+    if (renderer === 'backdrop') {
+      check(!original.querySelector('[result="avgAlpha"]'), 'opaque alpha work')
+      check(
+        original.querySelector('feImage[data-glascii-img]')?.getAttribute('width') === '720',
+        'photo width',
+      )
+      check(
+        original.querySelector('feDisplacementMap')?.getAttribute('width') === '450',
+        'sample bounds',
+      )
+      check(el.querySelector('[data-size="450x250"]'), 'stale scene')
+      fail = true
+      el.style.width = '470px'
+      await until(() => errors.length)
+      check(
+        errors.length === 1 && width() === 450 && filter() === original,
+        'failed stretch rollback',
+      )
+      check(
+        el.querySelector('svg')?.getAttribute('viewBox') === '0 0 450 250',
+        'failed viewBox rollback',
+      )
+      fail = false
+      lens.update({})
+      await until(() => width() === 470)
+      lens.update({ opaqueBackdrop: undefined })
+      check(filter()?.querySelector('[result="avgAlpha"]'), 'missing alpha after opacity reset')
+      lens.update({ opaqueBackdrop: () => true, frost: 12 })
+      check(filter()?.querySelector('[result="lightMask"]'), 'missing blurred highlight mask')
+    }
+    lens.update({ displacementStrips: false })
+    await until(() => count() === 0)
+    check(filter()?.querySelector('feOffset[result="bendX-0"]'), 'lost atlas on strip reset')
+    // Decode failures can occur after baking, including on a worker cache hit.
+    badStrip = true
+    lens.update({ displacementStrips: true })
+    check(await lens.refresh(), 'failed to fall back to the complete atlas')
+    check(
+      count() === 0 && filter()?.querySelector('feOffset[result="bendX-0"]'),
+      'lost full atlas after strip decode failure',
+    )
+    check(errors.length === (renderer === 'backdrop' ? 1 : 0), 'unexpected card errors')
+    lens.dispose()
+    el.remove()
+  }
+}
+
 async function checkRoundResize(baker: GlassLensBaker, image: HTMLImageElement) {
   for (const renderer of ['svg', 'backdrop'] as const) {
     for (const shape of ['pill', 'circle'] as const) {
@@ -1221,6 +1331,7 @@ async function exercise() {
 
   await checkGradients(image)
   await checkAuditRegressions(image)
+  await checkSlicedCards(baker, image)
   await checkRoundResize(baker, image)
   await checkRecovery(image)
   await checkStyleRestoration(image)

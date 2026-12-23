@@ -7,7 +7,8 @@ import {
   GLASS_PRESETS,
   type GlassLensFieldInput,
 } from '../src/core/index.js'
-import { canStretchAtlas, glassLensSlicePieces } from '../src/core/pieces.js'
+import { buildBackdropMarkup } from '../src/core/backdropMarkup.js'
+import { canStretchAtlas, glassLensSlicePieces, glassLensSlicedImage } from '../src/core/pieces.js'
 import { roundKey } from '../src/core/roundResize.js'
 import {
   bakeGlassLensSafariMapsRaw,
@@ -141,6 +142,11 @@ test('cache preserves grid dimensions, orientation, optical identity and slot ca
       await b.bake('other', { ...card, width: 45.249, params: { ...card.params, frost: 9 } }),
     ).toBe(a)
     expect(jobs).toBe(2)
+    const plain = await b.bake('plain', card, { slice: true })
+    const compact = { ...card, displacementStrips: true }
+    const strips = await b.bake('strips', compact, { slice: true })
+    expect(strips).not.toBe(plain)
+    expect(await b.bake('again', compact, { slice: true })).toBe(strips)
     const orientation = { rotation: 0.0001, mirrored: false }
     const pending = b.bake('job', { ...card, orientation })
     orientation.rotation = 0.0002
@@ -296,4 +302,88 @@ test('overlay map edges match a compact per-pixel reference and cooperative baki
   const abort = new AbortController()
   abort.abort()
   await expect(bakeGlassLensSafariMapsRawCooperatively(larger, abort.signal)).rejects.toThrow()
+})
+
+const uniformCorners = (r: number) => ({ topLeft: r, topRight: r, bottomLeft: r, bottomRight: r })
+
+const sliceCrops = /<feOffset [^>]+\/>/g
+const stripMarkers = /data-glascii-strip=/g
+
+test('card displacement strips retain the exact atlas crops and sampling pitch', () => {
+  const box = { width: 376, height: 222, x: 0, y: 0 }
+  const params = GLASS_PRESETS.prism.params
+  const input = { ...box, corners: uniformCorners(34), params, density: 2 }
+  const plan = analyticalGlassLensSlicePlan(input)
+  if (!plan) throw new Error('Expected a sliced card')
+  const { axes, slices } = plan
+  expect(axes.xs[0]).toBe(axes.xs[1])
+  expect(axes.ys[0]).toBe(axes.ys[1])
+  const plain = glassLensSlicedImage('atlas', box, slices, 'bendX')
+  const fast = glassLensSlicedImage('atlas', box, slices, 'bendX', ['column', 'row', 'center'])
+  expect(fast.match(sliceCrops)).toEqual(plain.match(sliceCrops))
+  expect(fast.match(stripMarkers)).toHaveLength(5)
+  expect(fast).toContain(
+    'href="column" data-glascii-strip="x" x="36.5" y="-1" width="303" height="74"',
+  )
+  expect(fast).toContain(
+    'href="row" data-glascii-strip="y" x="-1" y="36.5" width="74" height="149"',
+  )
+  expect(fast).toContain(
+    'href="center" data-glascii-strip="xy" x="36.5" y="36.5" width="303" height="149"',
+  )
+  expect(plain).not.toContain('data-glascii-strip')
+})
+
+const displacementPasses = /<feDisplacementMap [^>]+\/>/g
+const displacementScales = /scale="[^"]+"/g
+
+function inlineCard(opaqueBackdrop: boolean, frost = 0) {
+  return buildBackdropMarkup({
+    filterId: 'card',
+    clipId: 'clip',
+    ellipse: false,
+    box: { width: 221, height: 130, corners: uniformCorners(26) },
+    maps: {
+      displacementHref: 'x',
+      displacementYHref: 'y',
+      lightHref: 'light',
+      shadeHref: 'shade',
+      maxOffset: 18,
+      lightMax: 0.95,
+      shadeMax: 0.05,
+    },
+    lens: { dispersion: GLASS_PRESETS.prism.params.dispersion, frost },
+    motion: null,
+    tint: null,
+    saturation: 1.24,
+    preserveGradients: true,
+    opaqueBackdrop,
+    bgRect: { x: -130, y: -300, width: 900, height: 600 },
+    overlayRect: { x: -70, y: -300, width: 400, height: 600 },
+    scene: null,
+  }).markup
+}
+
+test('the opaque card keeps full photo margins, all five samples, light and shade', () => {
+  const fast = inlineCard(true)
+  const original = inlineCard(false)
+  expect(fast).toContain('x="-20" y="-20" width="261" height="170"')
+  expect(fast).toContain('x="-130" y="-300" width="900" height="600"')
+  expect(fast.match(displacementScales)).toEqual(original.match(displacementScales))
+  const samples = fast.match(displacementPasses) ?? []
+  expect(samples).toHaveLength(5)
+  for (const tap of samples) expect(tap).toContain('x="0" y="0" width="221" height="130"')
+  expect(fast).not.toContain('avgAlpha')
+  expect(fast).toContain('in2="lightRaw"')
+  expect(fast).toContain('result="shaded"')
+  expect(fast).toContain('type="saturate" values="1.24"')
+})
+
+test('unknown wallpaper alpha and blurred images retain coverage and highlight masks', () => {
+  for (const svg of [inlineCard(false), inlineCard(true, 14)]) {
+    expect(svg).toContain('result="avgAlpha"')
+    expect(svg).toContain('result="lightMask"')
+    expect(svg).toContain('result="rgbOpaque"')
+  }
+  expect(inlineCard(true, 14)).toContain('feGaussianBlur')
 })

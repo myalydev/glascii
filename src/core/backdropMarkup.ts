@@ -18,6 +18,8 @@ function escapeXmlAttr(value: string): string {
 }
 
 export interface GlassLensBackdropScene {
+  /** The scene's markup is independent of the box. sync handles size changes. */
+  readonly resizeInPlace?: boolean
   readonly renderMarkup: (width: number, height: number, margin: number) => string
   readonly sync: (group: SVGGElement, width: number, height: number) => void
 }
@@ -40,6 +42,7 @@ interface BackdropFrame {
   motion: GlassLensMotionTier | null
   tint: string | null
   preserveGradients: boolean
+  opaqueBackdrop?: boolean
   bgRect: BackdropImageRect | null
   overlayRect: BackdropImageRect | null
   scene: GlassLensBackdropScene | null
@@ -64,6 +67,7 @@ export function buildBackdropMarkup({
   tint,
   bgRect,
   preserveGradients,
+  opaqueBackdrop,
   overlayRect,
   scene,
 }: BackdropFrame) {
@@ -81,7 +85,15 @@ export function buildBackdropMarkup({
       height: box.height,
       ...maps,
       preserveGradients,
-      ...(direct ? { backdropImage: { ...bgRect, composite: Boolean(scene || overlayRect) } } : {}),
+      ...(direct
+        ? {
+            backdropImage: {
+              ...bgRect,
+              composite: Boolean(scene || overlayRect),
+              opaque: opaqueBackdrop,
+            },
+          }
+        : {}),
       dispersion: lens.dispersion,
       frost: lens.frost,
       margin,
@@ -106,13 +118,7 @@ export function buildBackdropMarkup({
     ellipse,
     box.cornerShape,
   )
-  const layerClip = buildLayerClipCss(
-    box.width,
-    box.height,
-    box.corners,
-    ellipse,
-    box.cornerShape,
-  )
+  const layerClip = buildLayerClipCss(box.width, box.height, box.corners, ellipse, box.cornerShape)
   const w = roundSvg(box.width)
   const h = roundSvg(box.height)
   const tintFill = tint ?? 'none'
