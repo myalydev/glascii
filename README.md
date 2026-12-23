@@ -7,7 +7,7 @@
 
 https://github.com/user-attachments/assets/f60f0782-4c5a-4dc0-bb83-0d0168bc385b
 
-Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filter>` and CSS `backdrop-filter`. Zero WebGL and zero runtime dependencies. The full build measures about 27.6 KB gzip with esbuild minification and React external.
+Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filter>` and CSS `backdrop-filter`. Zero WebGL and zero runtime dependencies. The full build measures about 29.9 KB gzip with esbuild minification and React external.
 
 [**Interactive Playground**](https://glascii.dev) · [**Live Benchmarks**](https://glascii.dev/compare) · [**Docs**](https://glascii.dev/docs) · [**Components**](https://glascii.dev/components)
 
@@ -15,7 +15,7 @@ Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filt
 
 ## Highlights
 
-- **Zero WebGL, zero dependencies (`~27.6 KB` gzip)** — bends real HTML text, buttons, inputs, text selection, and video while scrolling smoothly, with no Three.js setup and no browser WebGL canvas limits.
+- **Zero WebGL, zero dependencies (`~29.9 KB` gzip)** — bends real HTML text, buttons, inputs, text selection, and video while scrolling smoothly, with no Three.js setup and no browser WebGL canvas limits.
 - **Responsive controls** — reuse compatible slice maps, update tint without rebuilding the scene, and move optical baking to a shared worker for busy pages.
 - **Works in every modern browser** — full live-DOM refraction in Chrome, Edge, Arc, and Brave; real photo refraction in Safari, iOS, and Firefox with a `backdrop` image; and clean curved glass highlights over any DOM (never a broken flat grey box).
 - **Wide-gamut color** — grey and alpha carry displacement separately to avoid RGB channel mixing on Display-P3 screens.
@@ -138,10 +138,12 @@ Automatic updates report failures through `onBakeError` or the console. Use `awa
 | `splay` | `number` | `0` | `0..1` radial interior curvature (`0` keeps 9-slice active) |
 | `radius` | `number \| CornerRadii` | CSS `border-radius` | Uniform px, `999` for pills, or per-corner radii |
 | `cornerShape` | `'round' \| 'squircle' \| 'bevel'` | `'round'` | Circular arc, continuous superellipse, or chamfer |
-| `ellipse` | `boolean` | `false` | Inscribed ellipse SDF for circles and pills |
+| `ellipse` | `boolean` | `false` | Inscribed ellipse for oval lenses and circles. Use a large radius for pills. |
 | `lazy` | `boolean` | `false` | Start once within 256 CSS px of the viewport. Falls back to eager mounting without `IntersectionObserver` |
 | `preserveGradients` | `boolean` | `true` | Blend full-intensity 5-tap samples before extracting colors (across native DOM, `backdrop` photos, and `backdropScene` content) and feed decoded backdrop photos directly to the inline SVG filter. Pass `false` for pre-weighted 8-bit taps. Updates in place without rebaking maps. |
 | `sliceMaps` | `boolean` | `false` | Reuse eligible SVG atlases when size changes preserve the sampling grid |
+| `displacementStrips` | `boolean` | `false` | With `sliceMaps`, encode repeated rows and columns separately for frequently resized panels. Adds six small PNGs when both axes qualify. |
+| `opaqueBackdrop` | `(href: string) => boolean` | unset | Return true only when the resolved image is opaque and covers the lens throughout its movement. Leave unset for unknown uploads. |
 | `saturation` | `number` | `1` | Saturation multiplier for native CSS and inline SVG backdrops |
 | `tint` | `string \| null` | preset tint | Surface tint color (`null` disables tinting) |
 | `backdrop` | `HTMLImageElement \| null` | `undefined` | Enables inline-SVG refraction in Safari & Firefox |
@@ -150,7 +152,7 @@ Automatic updates report failures through `onBakeError` or the console. Use `awa
 | `density` | `number` | device scale clamped to 1–2 | Map samples per CSS pixel. Large values increase pixel count quadratically |
 | `orientation` | `GlassLensOrientation` | no transform | Local rotation in degrees and mirror flag |
 | `innerShadows` | `GlassLensInnerShadow[]` | none | Inset light and shade for SVG paths |
-| `backdropScene` | `GlassLensBackdropScene` | none | Render and synchronize procedural SVG content |
+| `backdropScene` | `GlassLensBackdropScene` | none | Render and synchronize procedural SVG content. Set `resizeInPlace: true` only if `sync` handles resizing without rebuilding the scene markup. |
 | `backdropOverlay` | `GlassLensBackdropOverlay` | none | Overlay image and optional bounds |
 | `mapUrls` | `'object' \| 'data'` | `'object'` | Use data URLs when required by the host |
 | `filterId` | `string` | generated | React filter prefix. Imperative callers use `id` |
@@ -171,7 +173,7 @@ Automatic updates report failures through `onBakeError` or the console. Use `awa
 | `glascii/worker` | `serveGlassLensBakes` and worker types without DOM declarations | No |
 | `glascii/core` | `mountGlassLens`, `GLASS_PRESETS`, `GlassLensFilter`, `createGlassLensBaker`, `serveGlassLensBakes` | No |
 | `glascii/react` | `<Glass>` polymorphic React component | Yes (`>= 18`) |
-| `glascii/params` | `GLASS_DEFAULTS`, `normalizeGlassParams`, `parseGlassParams` (`~0.69 KB` gzip) | No |
+| `glascii/params` | `GLASS_DEFAULTS`, `normalizeGlassParams`, `parseGlassParams` (`~0.68 KB` gzip) | No |
 
 The two narrow entries below are available starting with 0.1.3. When using npm 0.1.2, both functions are under `glascii/core` and its types require DOM libraries. A split ESM build can keep page baking out of the initial bundle when the worker succeeds. The worker itself is a separate download.
 

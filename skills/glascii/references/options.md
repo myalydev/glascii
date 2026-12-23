@@ -12,10 +12,12 @@
 | `splay` | `number` | `0` | `0` to `1`. Radial curvature across the interior; `0` keeps 9-slice active |
 | `radius` | `number \| CornerRadii` | CSS `border-radius` | Uniform radius in px, `999` for pills, or per-corner radius object |
 | `cornerShape` | `'round' \| 'squircle' \| 'bevel'` | `'round'` | Circular arc, continuous superellipse squircle, or chamfered bevel |
-| `ellipse` | `boolean` | `false` | Uses an inscribed ellipse signed-distance field for circles and pills |
+| `ellipse` | `boolean` | `false` | Use a square box for circles and a large radius without this option for pills. |
 | `lazy` | `boolean` | `false` | Start once within 256 CSS px of the viewport. Falls back to eager mounting without `IntersectionObserver` |
 | `preserveGradients` | `boolean` | `true` | Blends full-intensity 5-tap dispersion samples before channel extraction (across native DOM, `backdrop` photos and `backdropScene` content) and feeds decoded `backdrop` photos directly into `<feImage>` (`false` opts out) |
 | `sliceMaps` | `boolean` | `false` | Bakes an analytical 9-slice corner atlas for compatible live resizing |
+| `displacementStrips` | `boolean` | `false` | With `sliceMaps`, encode repeated rows and columns separately for frequently resized panels. Adds six small PNGs when both axes qualify. |
+| `opaqueBackdrop` | `(href: string) => boolean` | unset | Return true only when the resolved image is opaque and covers the lens throughout its movement. Leave unset for unknown uploads. |
 | `saturation` | `number` | `1` | CSS backdrop saturation multiplier |
 | `tint` | `string \| null` | preset tint | Surface tint color; pass `null` to disable tinting |
 | `backdrop` | `HTMLImageElement \| null` | `undefined` | Enables full inline-SVG refraction and dispersion in Safari and Firefox |

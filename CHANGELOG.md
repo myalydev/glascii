@@ -2,10 +2,13 @@
 
 All notable changes to `glascii` are documented in this file.
 
-## Unreleased
+## [0.1.6] - 2026-12-22
 
-- Correct the bundle size in `README.md` and `llms.txt` to 27.6 KB gzip and update the homepage description in `llms.txt`.
-- Use `glascii/core` for every basic non-React example and describe the one-tap dispersion case in `llms.txt` and the agent skill.
+- Keep pill and circle lenses aligned during live resizes in native and inline SVG. Compatible shapes reuse a preview during the gesture and bake the exact size when layout settles.
+- Add optional `displacementStrips` for two-axis slice maps. Compatible inline lenses can resize in place, and full maps remain available if a strip fails to decode.
+- Add an `opaqueBackdrop` callback to skip redundant alpha work on known opaque images. Translucent backgrounds and blurred lenses retain coverage and highlight masks.
+- Consolidate the developer tools into the `glascii` skill. It includes a local tuning panel, component examples and separate light and dark settings. The standalone `glascii-studio` skill is no longer bundled.
+- Update the non-React examples to use `glascii/core` and document the one-tap dispersion case.
 
 ## [0.1.5] - 2026-12-20
 

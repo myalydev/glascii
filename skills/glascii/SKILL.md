@@ -30,7 +30,7 @@ Start with the nearest [Glascii component](https://glascii.dev/components). Matc
 
 ## Install and import
 
-Respect the lockfile and existing compatible versions. For a new install use the project's package manager, e.g. `npm i glascii@0.1.5`.
+Respect the lockfile and existing compatible versions. For a new install use the project's package manager, e.g. `npm i glascii@0.1.6`.
 
 - React 18+ and Next.js use `import { Glass } from 'glascii'`. Put hooks and event handlers in a client component. Keep the page server-rendered where possible.
 - DOM and other frameworks use `glascii/core` without React. The root entry requires React.
@@ -38,7 +38,7 @@ Respect the lockfile and existing compatible versions. For a new install use the
 
 ```html
 <script type="module">
-  import { mountGlassLens } from 'https://cdn.jsdelivr.net/npm/glascii@0.1.5/dist/core/index.js'
+  import { mountGlassLens } from 'https://cdn.jsdelivr.net/npm/glascii@0.1.6/dist/core/index.js'
   for (const surface of document.querySelectorAll('[data-glass]')) {
     mountGlassLens(surface, {
       refraction: 0.85, depth: 16, frost: 0.5, dispersion: 0.12, splay: 0,

@@ -71,7 +71,7 @@ export function glassDefaults(kind = 'bar', tone = 'light') {
 }
 
 // The sliders use the same optics as the product. Pass the project's own glascii/core module, or a URL to it.
-const CORE = 'https://cdn.jsdelivr.net/npm/glascii@0.1.5/dist/core/index.js'
+const CORE = 'https://cdn.jsdelivr.net/npm/glascii@0.1.6/dist/core/index.js'
 let core = null
 export async function loadGlassControls(source = CORE) {
   const loaded = typeof source === 'string' ? await import(/* @vite-ignore */ source) : await source

@@ -1,6 +1,6 @@
 {
   "name": "glascii",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Refractive Liquid Glass for the web — zero WebGL, Display-P3-immune SVG optical refraction in Chromium and zero-DOM specular bevels in Safari & Firefox.",
   "type": "module",
   "license": "MIT",
@@ -89,6 +89,7 @@
     "format": "biome format --write",
     "test": "bun test",
     "test:package": "node tests/consumer.mjs",
+    "test:tuner": "node tests/browser/tuner.mjs",
     "test:browser": "node tests/browser/run.mjs",
     "check": "bun run typecheck && bun run lint && bun test",
     "prepublishOnly": "bun run check && bun run build"

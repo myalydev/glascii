@@ -2,12 +2,12 @@
 
 > Glascii is an open-source TypeScript library for refractive Apple-style Liquid Glass UI on the web — zero WebGL, zero runtime dependencies, Display-P3-immune SVG optical refraction with 5-tap spectral chromatic dispersion in Chromium, inline-SVG backdrop refraction in Safari and Firefox, and zero-child-DOM specular bevels for arbitrary DOM. Created by Aly Yu under the MIT license.
 
-- Install: `npm i glascii` (current release `0.1.5`)
+- Install: `npm i glascii` (current release `0.1.6`)
 - Developer skill for this project: `npx skills add myalydev/glascii -s glascii -p -y`
 - Match the [Glascii components](https://glascii.dev/components). Remove old fills and colored strokes from the glass, preserve focus rings and use minimal neutral tint. Tune frost and refraction before changing color.
 - React: `import { Glass } from 'glascii'` (`'use client'`, SSR and Next.js App Router safe, React 18+ peer)
 - Vanilla DOM, Vue, Svelte, Solid, Astro: `import { mountGlassLens } from 'glascii/core'` (no React import)
-- Size: about 27.6 KB gzip for the full build minified with esbuild and React external and 0.69 KB for `glascii/params`. Zero runtime dependencies and no WebGL contexts.
+- Size: about 29.9 KB gzip for the full build minified with esbuild and React external and 0.68 KB for `glascii/params`. Zero runtime dependencies and no WebGL contexts.
 
 ## Docs
 
@@ -41,5 +41,7 @@
 - **Adaptive 3-tap / 5-tap spectral dispersion & gradient preservation**: Uses one tap near zero dispersion and 3 taps below `1.5 px` separation, and upgrades to a shared 5-tap spectral tent above `1.5 px`, blending full-intensity taps before channel extraction and feeding `backdrop` photos directly to inline SVG `<feImage>` (`preserveGradients: true` by default; the `glascii.dev` hero lens pairs `preset="prism"` with `saturation={1.24}`).
 - **Long lists** can use `<Glass lazy>` or `lazy: true` to delay initial work until near the viewport. Keep above-the-fold controls eager. Dispose removed rows. Calling `refresh()` starts a waiting lens immediately.
 - **Interaction** supports temporary motion tiers on Chromium and inline SVG backdrops. Call `setMotion(null)` after release or cancellation to restore full effects. With the CSS bevel overlay, any motion tier stretches the installed maps during a layout resize. Clear the tier on release or cancellation to bake the final dimensions. Call `refresh()` to force an intermediate update.
+- **Round resizing** keeps pill and circle previews aligned before an exact bake. Use round corners, zero splay and no inner shadows. Set a large radius for pills.
+- **Two-axis panels** can enable `displacementStrips` alongside `sliceMaps`. Only opt into `opaqueBackdrop(href)` for opaque images that cover the lens across its full travel.
 - **Analytical slicing** reuses compatible SVG maps when the changed axes have repeatable runs and preserve the sampling pitch. Fractional sizes can require new maps.
 - **Cross-browser rendering**: Native `backdrop-filter: url(#filter)` in Chromium (Chrome, Edge, Arc, Brave), inline-SVG optical refraction via `backdrop` image and/or `backdropScene` in Safari/iOS/Firefox, and zero-child-DOM curved specular bevels via a shared Constructable Stylesheet over arbitrary DOM in Safari and Firefox.
