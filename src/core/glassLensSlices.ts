@@ -19,6 +19,8 @@ export interface GlassLensSliceRun {
 export interface GlassLensSlices {
   /** Only analytical runs have a proven stretchable interior across different sizes. */
   readonly analytical?: boolean
+  /** Temporary projection of a circular or stadium-shaped field onto a new capsule. */
+  readonly capsule?: boolean
   readonly width: number
   readonly height: number
   readonly bakedWidth: number

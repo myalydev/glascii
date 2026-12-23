@@ -4,13 +4,11 @@
 // clipped to the host's rounded corners — zero WebGL, zero mutation of user children.
 
 import type { GlassParams } from '../params.js'
+import type { GlassLensBakedImages } from './glassLensBake.js'
 import type { GlassLensBaker } from './glassLensBakeQueue.js'
 import type { GlassLensFilterInput } from './glassLensFilterHost.js'
 import type { GlassLensCorners } from './glassLensGeometry.js'
-import {
-  resolveSupportedGlassCornerShape,
-  type GlassLensMapUrls,
-} from './glassLensMapCache.js'
+import { resolveSupportedGlassCornerShape, type GlassLensMapUrls } from './glassLensMapCache.js'
 import { HostBakes, type SvgMaps } from './hostBakes.js'
 import type { GlassLensSlices } from './glassLensSlices.js'
 import { patchDispersion, type GlassLensMotionTier } from './glassLensSvg.js'
@@ -253,11 +251,7 @@ export class GlassLensBackdropHost {
     const nextGradients =
       state.preserveGradients !== undefined ? state.preserveGradients : this.preserveGradients
     const nextTint =
-      state.tint !== undefined
-        ? isTransparentCssColor(state.tint)
-          ? null
-          : state.tint
-        : this.tint
+      state.tint !== undefined ? (isTransparentCssColor(state.tint) ? null : state.tint) : this.tint
 
     if (!this.host || !this.baked) {
       const prevBackdrop = this.backdrop
@@ -414,6 +408,11 @@ export class GlassLensBackdropHost {
     return true
   }
 
+  /** Installed blobs remain leased while a live preview reprojects them. */
+  getBakedImages(): GlassLensBakedImages | null {
+    return this.bakes.getBakedImages()
+  }
+
   async update(
     input: GlassLensFilterInput,
     getState?: () => {
@@ -426,12 +425,18 @@ export class GlassLensBackdropHost {
       readonly tint?: string | null
       readonly optics?: Pick<GlassParams, 'dispersion' | 'frost'>
     },
+    preview?: GlassLensBakedImages,
   ): Promise<boolean> {
     if (this.disposed) return false
-    const key = opticalKey(input, input.lens)
+    const key = preview ? '' : opticalKey(input, input.lens)
     const { dispersion, frost } = input.lens
     const box = this.activeBox()
-    if (this.baked?.key === key && box?.width === input.width && box.height === input.height) {
+    if (
+      !preview &&
+      this.baked?.key === key &&
+      box?.width === input.width &&
+      box.height === input.height
+    ) {
       // A → B → A must invalidate B even when the installed maps already match A.
       this.bakes.cancel()
       const extra = getState?.()
@@ -451,44 +456,48 @@ export class GlassLensBackdropHost {
     }
 
     const cornerShape = resolveSupportedGlassCornerShape(input.cornerShape)
-    return await this.bakes.svg(input, (maps) => {
-      const extra = getState?.()
-      const lens = extra?.optics ?? { dispersion, frost }
-      this.commitRender(() => {
-        if (extra) {
-          if (extra.backdrop !== undefined) this.backdrop = extra.backdrop
-          if (extra.overlay !== undefined) {
-            this.overlay = extra.overlay?.href ? extra.overlay : null
+    return await this.bakes.svg(
+      input,
+      (maps) => {
+        const extra = getState?.()
+        const lens = extra?.optics ?? { dispersion, frost }
+        this.commitRender(() => {
+          if (extra) {
+            if (extra.backdrop !== undefined) this.backdrop = extra.backdrop
+            if (extra.overlay !== undefined) {
+              this.overlay = extra.overlay?.href ? extra.overlay : null
+            }
+            if (extra.scene !== undefined) this.scene = extra.scene
+            if (extra.motion !== undefined) this.motion = extra.motion
+            if (
+              extra.saturation !== undefined &&
+              Number.isFinite(extra.saturation) &&
+              extra.saturation >= 0
+            ) {
+              this.saturation = extra.saturation
+            }
+            if (extra.preserveGradients !== undefined) {
+              this.preserveGradients = extra.preserveGradients
+            }
+            if (extra.tint !== undefined) {
+              this.tint = isTransparentCssColor(extra.tint) ? null : extra.tint
+            }
           }
-          if (extra.scene !== undefined) this.scene = extra.scene
-          if (extra.motion !== undefined) this.motion = extra.motion
-          if (
-            extra.saturation !== undefined &&
-            Number.isFinite(extra.saturation) &&
-            extra.saturation >= 0
-          ) {
-            this.saturation = extra.saturation
+          this.lastLens = { dispersion: lens.dispersion, frost: lens.frost }
+          this.baked = {
+            key,
+            width: input.width,
+            height: input.height,
+            corners: { ...input.corners },
+            cornerShape,
+            ellipse: input.ellipse === true,
+            maps,
           }
-          if (extra.preserveGradients !== undefined) {
-            this.preserveGradients = extra.preserveGradients
-          }
-          if (extra.tint !== undefined) {
-            this.tint = isTransparentCssColor(extra.tint) ? null : extra.tint
-          }
-        }
-        this.lastLens = { dispersion: lens.dispersion, frost: lens.frost }
-        this.baked = {
-          key,
-          width: input.width,
-          height: input.height,
-          corners: { ...input.corners },
-          cornerShape,
-          ellipse: input.ellipse === true,
-          maps,
-        }
-        this.liveBox = null
-      })
-    })
+          this.liveBox = null
+        })
+      },
+      preview,
+    )
   }
 
   private activeBox(): LiveBox | null {

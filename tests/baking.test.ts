@@ -7,7 +7,8 @@ import {
   GLASS_PRESETS,
   type GlassLensFieldInput,
 } from '../src/core/index.js'
-import { canStretchAtlas } from '../src/core/pieces.js'
+import { canStretchAtlas, glassLensSlicePieces } from '../src/core/pieces.js'
+import { roundKey } from '../src/core/roundResize.js'
 import {
   bakeGlassLensSafariMapsRaw,
   bakeGlassLensSafariMapsRawCooperatively,
@@ -36,6 +37,79 @@ test('an analytical pill stretches along the sliced axis only at compatible pitc
     expect(bakeGlassLensMapsRaw(resized, fresh?.axes)).toEqual(
       bakeGlassLensMapsRaw({ ...card, density }, plan.axes),
     )
+  }
+})
+
+test('radial reuse excludes non-circular corners and position-dependent optics', () => {
+  const pill = { ...card, lens: card.params }
+  const key = roundKey(pill)
+  expect(key).not.toBeNull()
+  const larger = {
+    ...pill,
+    height: 164,
+    corners: { topLeft: 82, topRight: 82, bottomLeft: 82, bottomRight: 82 },
+  }
+  expect(roundKey(larger)).toBe(key)
+  expect(roundKey({ ...larger, lens: { ...pill.lens, depth: 35 } })).not.toBe(key)
+  expect(roundKey({ ...pill, cornerShape: 'squircle' })).toBeNull()
+  expect(roundKey({ ...pill, corners: { ...pill.corners, topLeft: 27 } })).toBeNull()
+  expect(roundKey({ ...pill, ellipse: true })).toBeNull()
+  expect(roundKey({ ...pill, lens: { ...pill.lens, splay: 0.1 } })).toBeNull()
+})
+
+test('capsule projections cover the box once with uniformly scaled end caps', () => {
+  const plan = analyticalGlassLensSlicePlan(card)
+  if (!plan) throw new Error('Expected a packed pill')
+  for (const source of [
+    plan.slices,
+    {
+      width: 820,
+      height: 520,
+      bakedWidth: 410,
+      bakedHeight: 260,
+      atlasWidth: 820,
+      atlasHeight: 520,
+      rows: null,
+      columns: null,
+    },
+    {
+      width: 185,
+      height: 185,
+      bakedWidth: 92,
+      bakedHeight: 92,
+      atlasWidth: 185,
+      atlasHeight: 185,
+      rows: null,
+      columns: null,
+    },
+  ]) {
+    for (const [width, height] of [
+      [410, 80],
+      [410, 261],
+      [163, 327],
+      [155, 155],
+    ] as const) {
+      const pieces = glassLensSlicePieces(
+        { x: 0, y: 0, width, height },
+        { ...source, analytical: false, capsule: true },
+      )
+      const first = pieces[0]
+      const last = pieces.at(-1)
+      if (!first || !last) throw new Error('Missing end caps')
+      const pitch = Math.min(width, height) / Math.min(source.width, source.height)
+      expect(first.image.width / source.atlasWidth).toBeCloseTo(pitch, 5)
+      expect(first.image.height / source.atlasHeight).toBeCloseTo(pitch, 5)
+      expect(first.image.x).toBeCloseTo(source.columns ? -2 * pitch : 0, 3)
+      expect(last.image.x + last.image.width).toBeCloseTo(width, 3)
+      expect(last.image.y + last.image.height).toBeCloseTo(height, 3)
+      expect(pieces.reduce((sum, { crop }) => sum + crop.width * crop.height, 0)).toBe(
+        width * height,
+      )
+      for (const { crop } of pieces) {
+        expect(crop.width).toBeGreaterThan(0)
+        expect(crop.height).toBeGreaterThan(0)
+      }
+    }
   }
 })
 

@@ -346,16 +346,15 @@ async function checkAuditRegressions(image: HTMLImageElement) {
     check(!el.querySelector('feColorMatrix[type="saturate"]'), 'failed saturation leaked')
     shouldThrow = false
     txLens.update({ saturation: 1.5 })
-    await until(() =>
-      Boolean(el.querySelector('feColorMatrix[type="saturate"][values="1.5"]')),
-    )
+    await until(() => Boolean(el.querySelector('feColorMatrix[type="saturate"][values="1.5"]')))
 
     installedSvg = el.querySelector('svg')
     shouldThrow = true
     txLens.update({ preserveGradients: false })
     await until(() => txErrors.length === 4)
     check(
-      el.querySelector('svg') === installedSvg && Boolean(el.querySelector('feImage[data-glascii-img]')),
+      el.querySelector('svg') === installedSvg &&
+        Boolean(el.querySelector('feImage[data-glascii-img]')),
       'failed preserveGradients toggle destroyed installed SVG',
     )
     shouldThrow = false
@@ -386,7 +385,10 @@ async function checkAuditRegressions(image: HTMLImageElement) {
         renderMarkup: () => '<rect width="8" height="8" fill="green"/>',
         sync(group) {
           combinedSyncs++
-          if (failCombined && group.ownerSVGElement?.querySelector('feColorMatrix[type="saturate"]')) {
+          if (
+            failCombined &&
+            group.ownerSVGElement?.querySelector('feColorMatrix[type="saturate"]')
+          ) {
             throw new Error('saturation sync failure')
           }
         },
@@ -510,7 +512,10 @@ async function checkAuditRegressions(image: HTMLImageElement) {
     })
     await emptyLens.refresh()
     const emptySample = (await capturePixels({ x: 0, y: 0, width: 256, height: 128 })).at(128, 64)
-    check(emptySample.every((c) => c >= 252), `empty backdrop rendered dark interior: ${emptySample}`)
+    check(
+      emptySample.every((c) => c >= 252),
+      `empty backdrop rendered dark interior: ${emptySample}`,
+    )
     emptyLens.dispose()
     emptyImg.remove()
 
@@ -530,7 +535,10 @@ async function checkAuditRegressions(image: HTMLImageElement) {
     await until(() => liveImg.complete && liveImg.naturalWidth > 0)
     await until(() => Boolean(el.querySelector('feImage[data-glascii-img]')))
     const loadedSample = (await capturePixels({ x: 0, y: 0, width: 256, height: 128 })).at(128, 64)
-    check(loadedSample[2] > 200 && loadedSample[0] < 40, `slow image did not render: ${loadedSample}`)
+    check(
+      loadedSample[2] > 200 && loadedSample[0] < 40,
+      `slow image did not render: ${loadedSample}`,
+    )
 
     await new Promise<void>((resolve) => {
       liveImg.addEventListener('error', () => resolve(), { once: true })
@@ -628,9 +636,7 @@ async function checkAuditRegressions(image: HTMLImageElement) {
       )
     } else {
       check(
-         squircleBulge.every((c) => c >= 252) &&
-          squircleCenter[0] > 200 &&
-          squircleCenter[2] < 120,
+        squircleBulge.every((c) => c >= 252) && squircleCenter[0] > 200 && squircleCenter[2] < 120,
         `unsupported squircle did not fall back to round clip: bulge=${squircleBulge}`,
       )
     }
@@ -926,6 +932,115 @@ async function checkOverlayResize(el: HTMLElement, baker: GlassLensBaker) {
   lens.dispose()
 }
 
+async function checkRoundResize(baker: GlassLensBaker, image: HTMLImageElement) {
+  for (const renderer of ['svg', 'backdrop'] as const) {
+    for (const shape of ['pill', 'circle'] as const) {
+      const el = document.createElement('div')
+      const circle = shape === 'circle'
+      el.style.borderRadius = circle ? '50%' : '999px'
+      const size = (w: number, h: number) => {
+        el.style.width = `${circle ? h : w}px`
+        el.style.height = `${h}px`
+      }
+      size(410, 260)
+      document.body.append(el)
+      let release: () => void = () => {}
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const jobs: string[] = []
+      const lens = mountGlassLens(el, {
+        renderer,
+        backdrop: image,
+        preset: 'prism',
+        ellipse: circle,
+        sliceMaps: !circle,
+        density: 2,
+        baker: {
+          ...baker,
+          async bake(...args) {
+            // No replacement can decode during the gesture, including on reversal.
+            jobs.push(`${args[0]}@${args[1].width}x${args[1].height}`)
+            if (jobs.length > 1) await gate
+            return baker.bake(...args)
+          },
+        },
+      })
+      const filter = () =>
+        renderer === 'svg' ? document.getElementById(lens.id) : el.querySelector('filter')
+      await until(filter)
+      const original = filter()
+        ?.querySelector('feImage:not([data-glascii-img])')
+        ?.getAttribute('href')
+      check(original && Number(jobs.length) === 1, 'unexpected static preloading')
+      const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+      await frame()
+      for (const [w, h] of [
+        [410, 80],
+        [410, 81],
+        [155, 155],
+        [160, 241],
+        [410, 92],
+      ] as const) {
+        size(w, h)
+        await frame()
+        const f = filter()
+        check(f, 'lost round filter during resize')
+        for (const [axis, dim] of [
+          ['x', 'width'],
+          ['y', 'height'],
+        ] as const) {
+          const extent = Number(f.getAttribute(dim)) + 2 * Number(f.getAttribute(axis))
+          check(
+            extent === (dim === 'width' ? el.offsetWidth : el.offsetHeight),
+            'stale round filter bounds',
+          )
+        }
+        check(
+          f.querySelector('feImage:not([data-glascii-img])')?.getAttribute('href') === original,
+          'lost installed preview',
+        )
+        if (renderer === 'backdrop') {
+          check(
+            el.querySelector('svg')?.getAttribute('viewBox') === `0 0 ${el.offsetWidth} ${h}`,
+            'stale round viewBox',
+          )
+        }
+        lens.setMotion('lens')
+        check(filter()?.querySelector('feDisplacementMap'), 'lost round refraction')
+        lens.setMotion(null)
+      }
+      check(jobs.length === 2, `restarted slow disc (${renderer}, ${shape}): ${jobs}`)
+      release()
+      await until(
+        () =>
+          jobs.some(
+            (job) =>
+              job.endsWith(`@${el.offsetWidth}x${el.offsetHeight}`) && !job.startsWith('round/'),
+          ) && !filter()?.querySelector('feOffset[result="bendRaw-0"]'),
+      )
+      const settled = filter()
+        ?.querySelector('feImage:not([data-glascii-img])')
+        ?.getAttribute('href')
+      check(settled && settled !== original, 'failed to settle round field')
+      // Grow from an exact single-axis atlas and change motion tiers before
+      // the next paint. A delayed preview must not outlive disposal.
+      size(410, 260)
+      lens.update({ dispersion: 0 })
+      await frame()
+      check(filter()?.querySelectorAll('feDisplacementMap').length === 1, 'stale preview optics')
+      check(
+        filter()?.querySelector('feImage:not([data-glascii-img])')?.getAttribute('height') ===
+          '260',
+        'stale cap pitch',
+      )
+      lens.dispose()
+      check(!filter(), 'round renderer survived disposal')
+      el.remove()
+    }
+  }
+}
+
 async function exercise() {
   checkReactRefs()
   await checkReactCorners()
@@ -1106,6 +1221,7 @@ async function exercise() {
 
   await checkGradients(image)
   await checkAuditRegressions(image)
+  await checkRoundResize(baker, image)
   await checkRecovery(image)
   await checkStyleRestoration(image)
   await checkScopes(baker)

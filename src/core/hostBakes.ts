@@ -1,3 +1,4 @@
+import type { GlassLensBakedImages } from './glassLensBake.js'
 import type { GlassLensBaker } from './glassLensBakeQueue.js'
 import type { GlassLensFieldInput } from './glassLensField.js'
 import {
@@ -59,6 +60,7 @@ export class HostBakes {
   private readonly options: BakeOptions
   private readonly slot: string
   private readonly maps = new LensMapSet()
+  private images: GlassLensBakedImages | null = null
   private generation = 0
 
   constructor(kind: HostKind, id: string, options: BakeOptions) {
@@ -73,11 +75,23 @@ export class HostBakes {
     return ++this.generation
   }
 
-  async svg(input: GlassLensFilterInput, install: (maps: SvgMaps) => void): Promise<boolean> {
+  /** Installed blobs remain leased while a live preview reprojects them. */
+  getBakedImages(): GlassLensBakedImages | null {
+    return this.images
+  }
+
+  async svg(
+    input: GlassLensFilterInput,
+    install: (maps: SvgMaps) => void,
+    preview?: GlassLensBakedImages,
+  ): Promise<boolean> {
     const generation = this.begin()
-    const maps = await this.options.baker.bake(this.slot, fieldInput(input, this.kind), {
-      slice: this.options.sliceMaps === true,
-    })
+    if (preview) this.options.baker.cancel(this.slot)
+    const maps =
+      preview ??
+      (await this.options.baker.bake(this.slot, fieldInput(input, this.kind), {
+        slice: this.options.sliceMaps === true,
+      }))
     if (!maps || generation !== this.generation) return false
     return this.maps.replace(
       this.options.mapUrls,
@@ -94,6 +108,7 @@ export class HostBakes {
           shadeMax: maps.shadeMax,
           shadowShade: maps.shadowShade,
         })
+        this.images = maps
       },
     )
   }
@@ -120,6 +135,7 @@ export class HostBakes {
 
   dispose() {
     this.cancel()
+    this.images = null
     this.maps.dispose()
   }
 }

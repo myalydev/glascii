@@ -69,6 +69,33 @@ function sliceSegments(
   ]
 }
 
+// Each end is sampled at the same pitch on both axes. A packed atlas stores
+// two copies of the straight run at its start. A full map has it in the middle.
+function capsuleSegments(
+  size: number,
+  diameter: number,
+  pitch: number,
+  atlas: number,
+  packed: boolean,
+  split: boolean,
+): SliceSegment[] {
+  if (!split) return [{ at: 0, length: size, from: 0, to: size }]
+  const near = Math.floor(diameter / 2)
+  const span = size - diameter
+  const far = near + span
+  const length = atlas * pitch
+  const parts = [{ at: packed ? -2 * pitch : 0, length, from: 0, to: near }]
+  if (span > 0) {
+    // Keep the crop inside the straight run, or the central half-texel of a disc.
+    const strip = packed
+      ? atlas * span
+      : (atlas * span) / Math.max(0.5, atlas - diameter / pitch - 2)
+    parts.push({ at: packed ? near : (near + far - strip) / 2, length: strip, from: near, to: far })
+  }
+  parts.push({ at: size - length, length, from: far, to: size })
+  return parts
+}
+
 export interface GlassLensSlicePiece {
   readonly image: {
     readonly x: number
@@ -90,14 +117,33 @@ export function glassLensSlicePieces(
   box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
   slices: GlassLensSlices,
 ): GlassLensSlicePiece[] {
-  const columns = sliceSegments(
+  const diameter = Math.min(box.width, box.height)
+  const bakedDiameter = Math.min(slices.bakedWidth, slices.bakedHeight)
+  const segments = (
+    size: number,
+    baked: number,
+    count: number,
+    run: GlassLensSliceRun | null,
+    atlas: number,
+  ) =>
+    slices.capsule
+      ? capsuleSegments(
+          size,
+          diameter,
+          (baked / count) * (diameter / bakedDiameter),
+          atlas,
+          run !== null,
+          size > diameter || baked > bakedDiameter || run !== null,
+        )
+      : sliceSegments(size, baked, count, run, atlas)
+  const columns = segments(
     box.width,
     slices.bakedWidth,
     slices.width,
     slices.columns,
     slices.atlasWidth,
   )
-  const rows = sliceSegments(
+  const rows = segments(
     box.height,
     slices.bakedHeight,
     slices.height,
