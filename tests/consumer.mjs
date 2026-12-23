@@ -19,6 +19,21 @@ try {
   const archive = join(dir, 'glascii.tgz')
   execFileSync('bun', ['pm', 'pack', '--filename', archive])
   execFileSync('tar', ['-xzf', archive, '--strip-components=1', '-C', dest])
+  const skills = join(dest, 'skills')
+  deepStrictEqual(readdirSync(skills), ['glascii'])
+  for (const file of [
+    'SKILL.md',
+    'references/components.md',
+    'references/options.md',
+    'references/tuning.md',
+    'assets/tuner.mjs',
+    'assets/range.mjs',
+    'scripts/session.mjs',
+  ]) {
+    const relativePath = join('skills', 'glascii', file)
+    deepStrictEqual(readFileSync(join(dest, relativePath)), readFileSync(relativePath))
+  }
+
   const dist = join(dest, 'dist')
   const maps = readdirSync(dist, { recursive: true }).filter((name) => name.endsWith('.map'))
   ok(

@@ -2,6 +2,11 @@
 
 All notable changes to `glascii` are documented in this file.
 
+## Unreleased
+
+- Correct the bundle size in `README.md` and `llms.txt` to 27.6 KB gzip and update the homepage description in `llms.txt`.
+- Use `glascii/core` for every basic non-React example and describe the one-tap dispersion case in `llms.txt` and the agent skill.
+
 ## [0.1.5] - 2026-12-20
 
 - Enable `preserveGradients` by default in `<Glass>` and `mountGlassLens`: blend 5-tap chromatic samples at full dynamic range across native DOM, `backdrop` photos, and procedural `backdropScene` content, and feed decoded `backdrop` photos directly into the inline SVG `<filter>` (`<feImage>`). Pass `preserveGradients: false` to use pre-weighted 8-bit taps.

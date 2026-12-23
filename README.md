@@ -7,7 +7,7 @@
 
 https://github.com/user-attachments/assets/f60f0782-4c5a-4dc0-bb83-0d0168bc385b
 
-Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filter>` and CSS `backdrop-filter`. Zero WebGL and zero runtime dependencies. The full build measures about 25.4 KB gzip with esbuild minification and React external.
+Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filter>` and CSS `backdrop-filter`. Zero WebGL and zero runtime dependencies. The full build measures about 27.6 KB gzip with esbuild minification and React external.
 
 [**Interactive Playground**](https://glascii.dev) · [**Live Benchmarks**](https://glascii.dev/compare) · [**Docs**](https://glascii.dev/docs) · [**Components**](https://glascii.dev/components)
 
@@ -15,7 +15,7 @@ Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filt
 
 ## Highlights
 
-- **Zero WebGL, zero dependencies (`~25.4 KB` gzip)** — bends real HTML text, buttons, inputs, text selection, and video while scrolling smoothly, with no Three.js setup and no browser WebGL canvas limits.
+- **Zero WebGL, zero dependencies (`~27.6 KB` gzip)** — bends real HTML text, buttons, inputs, text selection, and video while scrolling smoothly, with no Three.js setup and no browser WebGL canvas limits.
 - **Responsive controls** — reuse compatible slice maps, update tint without rebuilding the scene, and move optical baking to a shared worker for busy pages.
 - **Works in every modern browser** — full live-DOM refraction in Chrome, Edge, Arc, and Brave; real photo refraction in Safari, iOS, and Firefox with a `backdrop` image; and clean curved glass highlights over any DOM (never a broken flat grey box).
 - **Wide-gamut color** — grey and alpha carry displacement separately to avoid RGB channel mixing on Display-P3 screens.
@@ -27,11 +27,13 @@ Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filt
 npm i glascii
 ```
 
-Install the agent skills (`glascii` for React/DOM UI + `glascii-studio` for single-file motion graphics & posters) for Claude Code, Cursor, Codex, and Antigravity:
+To install the [Glascii developer skill](./skills/glascii/SKILL.md) for your coding agent in this project, run the following command from the project folder. It selects the skill and accepts the installer defaults for detected agents.
 
 ```bash
-npx skills add myalydev/glascii
+npx skills add myalydev/glascii -s glascii -p -y
 ```
+
+Try “Make my floating toolbar glass.” Your agent opens Glascii Studio on your page, a temporary panel with compact glass sliders. Compare the original, adjust light and dark settings, then choose Apply. Your agent transfers the values into your component and removes the panel. [See the tuning workflow](./skills/glascii/references/tuning.md).
 
 ## Quick start
 
@@ -74,7 +76,7 @@ The [components gallery](https://glascii.dev/components) provides 13 interactive
 ### Vanilla DOM / Vue / Svelte / Solid / Astro (zero React import)
 
 ```ts
-import { mountGlassLens } from 'glascii/mount'
+import { mountGlassLens } from 'glascii/core'
 
 const lens = mountGlassLens(element, { preset: 'prism', refraction: 0.9, dispersion: 0.7, sliceMaps: true })
 lens.update({ frost: 6 }) // Keep existing geometry and maps.
