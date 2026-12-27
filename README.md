@@ -7,7 +7,7 @@
 
 https://github.com/user-attachments/assets/ea5ca8d4-4fbd-48c1-90e5-8f4ad879ce1f
 
-Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filter>` and CSS `backdrop-filter`. Zero WebGL and zero runtime dependencies. The full build measures about 29.9 KB gzip with esbuild minification and React external.
+Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filter>` and CSS `backdrop-filter`. Zero WebGL and zero runtime dependencies. The full build measures about 33.6 KB gzip with esbuild minification and React external.
 
 [**Interactive Playground**](https://glascii.dev) · [**Live Benchmarks**](https://glascii.dev/compare) · [**Docs**](https://glascii.dev/docs) · [**Components**](https://glascii.dev/components)
 
@@ -15,7 +15,7 @@ Refractive Apple-style Liquid Glass for the web — compiled to plain SVG `<filt
 
 ## Highlights
 
-- **Zero WebGL, zero dependencies (`~29.9 KB` gzip)** — bends real HTML text, buttons, inputs, text selection, and video while scrolling smoothly, with no Three.js setup and no browser WebGL canvas limits.
+- **Zero WebGL, zero dependencies (`~33.6 KB` gzip)** — bends real HTML text, buttons, inputs, text selection, and video while scrolling smoothly, with no Three.js setup and no browser WebGL canvas limits.
 - **Responsive controls** — reuse compatible slice maps, update tint without rebuilding the scene, and move optical baking to a shared worker for busy pages.
 - **Works in every modern browser** — full live-DOM refraction in Chrome, Edge, Arc, and Brave; real photo refraction in Safari, iOS, and Firefox with a `backdrop` image; and clean curved glass highlights over any DOM (never a broken flat grey box).
 - **Wide-gamut color** — grey and alpha carry displacement separately to avoid RGB channel mixing on Display-P3 screens.
@@ -93,6 +93,8 @@ lens.dispose()
 - **Resizable bars and panels** benefit from `sliceMaps: true` with `splay: 0`. Reuse requires compatible pixel pitch, fixed corners and a stretchable run on each changed axis. A new size can require fresh maps, particularly at fractional densities. Image-backed SVG also needs to redraw its scene. The CSS overlay uses separate bevel maps.
 - **Resizing pills and circles** with `splay: 0`, round corners and no inner shadows keeps native and inline SVG aligned with the current box. Use a large radius for pills and a square box with `border-radius: 50%` for circles. During a resize the bevel thickness is approximate. Glascii reuses the nearest available map and bakes the exact dimensions after layout settles. Call `refresh()` to request an exact bake immediately.
 - **Moving lenses** can use transforms without changing layout size. Call `lens.syncBackdrop()` once per animation frame while an inline backdrop moves relative to the lens, including on scroll. Avoid mounting a new lens for every pointer event.
+- **WebKit motion** automatically uses Canvas 2D for eligible unfrosted lenses such as `prism`. Leave `motion` unset to keep device resolution, all dispersion samples, highlights, shade and tint. The photo must be readable by Canvas and opaque across the sampling area. Image overlays and plain, single-line ASCII text with `textLength` and `lengthAdjust="spacingAndGlyphs"` can move with it. Text antialiasing and color rounding can differ during motion. A shifted baseline, unsupported text or a transparent area temporarily switches the lens to inline SVG. Stationary lenses, complex scenes and sliced maps also use SVG.
+- **Drag preparation** runs after the first paint for one eligible visible lens per WebKit document. Set the `draggable` attribute or use a `grab`, `grabbing` or `move` cursor at mount to let Glascii prepare the optical maps for reuse during dragging.
 - **Web components and frames** should mount after the host enters its final document or shadow root. Glascii keeps SVG definitions and overlay styles in that tree. Dispose and remount when moving the host to another tree.
 - **Repeated elements** share the default baker. Glascii also shares a single resize observer per document. For many unique shapes, use one custom worker baker per app or view. Dispose each handle on unmount, then dispose the custom baker when its last consumer is gone.
 - **Updates** merge partial values in `handle.update()`. Removing a React prop resets it to its preset or default. Changing renderer, baker, identifier, URL strategy, slicing or SVG variants recreates the affected renderer. In auto mode a late image or scene can switch a fallback lens to inline SVG. Use `lensDisabled` to defer mounting until the image is available.

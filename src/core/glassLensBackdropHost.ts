@@ -23,6 +23,7 @@ import {
   roundSvg,
   type BackdropImageRect,
 } from './backdropGeometry.js'
+import { createBackdropMotion, isWebKitBackdrop, MOTION_SETTLE_MS } from './backdropMotion.js'
 import { buildBackdropMarkup, type LiveBox, type GlassLensBackdropScene } from './backdropMarkup.js'
 
 export {
@@ -35,6 +36,7 @@ export {
 export type { GlassLensBackdropScene } from './backdropMarkup.js'
 
 const BACKDROP_ATTR = 'data-glascii-backdrop'
+const DRAG_CURSOR = /^(grab|grabbing|move)$/
 
 export interface GlassLensBackdropOverlay {
   readonly href: string
@@ -91,6 +93,8 @@ interface HostState {
   readonly element: HTMLElement
   readonly layer: HTMLSpanElement
   readonly styles: InlineStyles
+  readonly webkit: boolean
+  readonly draggable: boolean
 }
 
 interface BakedState extends LiveBox {
@@ -125,6 +129,13 @@ export class GlassLensBackdropHost {
   private lastRect: BackdropImageRect | null = null
   private lastOverlayHref = ''
   private lastOverlayRect: BackdropImageRect | null = null
+  // Pointer capture can send a first move at the press position. The scene
+  // still syncs on that frame and would otherwise repaint the whole SVG.
+  private lastDrag = -Infinity
+  private readonly onPointerMove = (event: PointerEvent) => {
+    if (event.buttons) this.lastDrag = performance.now()
+  }
+  private projection?: ReturnType<typeof createBackdropMotion>
   private active = true
   private disposed = false
   private readonly onBackdropChange = () => {
@@ -218,7 +229,14 @@ export class GlassLensBackdropHost {
       layer.style.cssText =
         'position:absolute;inset:0;z-index:-1;display:block;border-radius:inherit;corner-shape:inherit;overflow:hidden;pointer-events:none'
       element.prepend(layer)
-      this.host = { element, layer, styles }
+      const webkit = isWebKitBackdrop(element)
+      if (webkit)
+        element.addEventListener('pointermove', this.onPointerMove, {
+          passive: true,
+          capture: true,
+        })
+      const draggable = webkit && (element.draggable || DRAG_CURSOR.test(computed?.cursor ?? ''))
+      this.host = { element, layer, styles, webkit, draggable }
       this.listenBackdrop(this.backdrop)
       if (this.baked) this.commitRender()
     } else if (tint !== undefined) {
@@ -358,6 +376,7 @@ export class GlassLensBackdropHost {
     }
 
     if (patchedOptics) {
+      this.resetProjection()
       this.lastLens = nextLens
     }
     if (overlayBoundsChanged || patchedOptics || forceRender) {
@@ -390,6 +409,7 @@ export class GlassLensBackdropHost {
   setActive(active: boolean): void {
     if (this.active === active) return
     this.active = active
+    if (!active) this.resetProjection()
     if (active) this.syncBackdrop()
   }
 
@@ -639,7 +659,40 @@ export class GlassLensBackdropHost {
     return { bg, overlay: overlayRect }
   }
 
+  private getProjection() {
+    if (
+      !this.active ||
+      !this.host?.webkit ||
+      !this.baked ||
+      !this.backdrop ||
+      !this.preserveGradients ||
+      this.motion ||
+      this.liveBox ||
+      this.lastLens.frost !== 0
+    )
+      return null
+    if (this.projection !== undefined) return this.projection
+    this.projection = createBackdropMotion({
+      layer: this.host.layer,
+      plate: this.backdrop,
+      overlay: this.svgOverlayEl,
+      scene: this.sceneGroupEl,
+      maps: this.baked.maps,
+      width: this.baked.width,
+      height: this.baked.height,
+      dispersion: this.lastLens.dispersion,
+      saturation: this.saturation,
+    })
+    return this.projection
+  }
+
+  private resetProjection() {
+    this.projection?.stop()
+    this.projection = undefined
+  }
+
   private renderSvg(): void {
+    this.resetProjection()
     const host = this.host
     const baked = this.baked
     const box = this.activeBox()
@@ -714,6 +767,7 @@ export class GlassLensBackdropHost {
     this.lastRect = bgRect
     this.lastOverlayHref = overlayHref
     this.lastOverlayRect = overlayRect
+    if (host.draggable && bgRect) this.getProjection()?.prepare(bgRect, overlayRect)
   }
 
   syncBackdrop(): void {
@@ -772,6 +826,11 @@ export class GlassLensBackdropHost {
         throw error
       }
     }
+    if (wroteBg || wroteOverlay || performance.now() - this.lastDrag < MOTION_SETTLE_MS) {
+      if (this.lastRect) this.getProjection()?.draw(this.lastRect, this.lastOverlayRect)
+    } else if (this.scene) {
+      this.projection?.settle()
+    }
   }
 
   getActiveElement(): SVGFilterElement | null {
@@ -785,6 +844,9 @@ export class GlassLensBackdropHost {
   detach(): void {
     const host = this.host
     if (!host) return
+    this.resetProjection()
+    if (host.webkit) host.element.removeEventListener('pointermove', this.onPointerMove, true)
+    this.lastDrag = -Infinity
     this.host = null
     this.unlistenBackdrop(this.backdrop)
     host.layer.remove()

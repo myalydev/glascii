@@ -111,6 +111,205 @@ async function checkReactCorners() {
   base.dispose()
 }
 
+// Playwright ships a newer WebKit than some versions of Safari.
+async function withLegacyCanvas(run: () => Promise<void>) {
+  const proto = CanvasRenderingContext2D.prototype
+  const kerning = Object.getOwnPropertyDescriptor(proto, 'fontKerning')
+  const getContext = HTMLCanvasElement.prototype.getContext
+  try {
+    Reflect.deleteProperty(proto, 'fontKerning')
+    HTMLCanvasElement.prototype.getContext = new Proxy(getContext, {
+      apply(target, receiver, args) {
+        if (args[1]?.colorSpace === 'srgb-linear') throw new TypeError('Unsupported color space')
+        return Reflect.apply(target, receiver, args)
+      },
+    })
+    await run()
+  } finally {
+    HTMLCanvasElement.prototype.getContext = getContext
+    if (kerning) Object.defineProperty(proto, 'fontKerning', kerning)
+  }
+}
+
+async function checkMovingBackdrop() {
+  const plate = new Image()
+  const pattern = document.createElement('canvas')
+  pattern.width = 360
+  pattern.height = 200
+  const ctx = pattern.getContext('2d')
+  check(ctx, 'missing test canvas')
+  ctx.fillStyle = '#222'
+  ctx.fillRect(0, 0, 360, 200)
+  ctx.fillStyle = '#eee'
+  for (let x = 0; x < 360; x += 14) ctx.fillRect(x, 0, 7, 200)
+  plate.src = pattern.toDataURL()
+  await plate.decode()
+  plate.style.cssText = 'position:fixed;inset:0;width:360px;height:200px;opacity:0'
+  const el = document.createElement('div')
+  el.style.cssText = 'position:fixed;left:80px;top:60px;width:160px;height:80px;cursor:grab'
+  document.body.append(plate, el)
+  const lens = mountGlassLens(el, { preset: 'prism', renderer: 'backdrop', backdrop: plate })
+  const canvas = () => el.querySelector('canvas')
+  const move = (x: number) => {
+    el.style.transform = `translateX(${x}px)`
+    lens.syncBackdrop()
+  }
+  try {
+    await lens.refresh()
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    const svg = el.querySelector('svg')
+    const group = el.querySelector<SVGGElement>('g[filter]')
+    check(svg && group && !canvas(), 'motion renderer mounted before movement')
+    el.dispatchEvent(new PointerEvent('pointermove', { buttons: 1 }))
+    lens.syncBackdrop()
+    if (navigator.userAgent.includes('AppleWebKit') && !navigator.userAgent.includes('Chrome')) {
+      const frame = canvas()
+      check(frame && group.style.opacity === '0', 'WebKit did not project the moving backdrop')
+      check(
+        frame.style.clipPath.includes(`#${el.querySelector('clipPath')?.id}`),
+        'motion lost the native lens clip',
+      )
+      const dst = frame.getContext('2d')
+      check(dst, 'missing projection context')
+      const row = () => dst.getImageData(0, 40, 160, 1).data
+      const before = row()
+      check(
+        before.some((value, i) => i % 4 === 0 && Math.abs(value - (before[i + 2] ?? value)) > 30),
+        'lost prism separation',
+      )
+      move(7)
+      check(
+        canvas() === frame && Math.abs((row()[320] ?? 0) - (before[320] ?? 0)) > 100,
+        'stale projection',
+      )
+      await until(() => !canvas())
+      check(
+        el.querySelector('svg') === svg && !group.style.filter && !group.style.opacity,
+        'failed to restore the original filter',
+      )
+      move(15)
+      check(canvas() === frame, 'draggable lens discarded its prepared projection')
+      lens.setMotion('lens')
+      check(!canvas(), 'an explicit motion tier retained the projection')
+      lens.setMotion(null)
+      move(19)
+      check(canvas(), 'full quality did not resume')
+      move(-78)
+      check(!canvas(), 'the photo no longer covers the lens margin')
+      move(6)
+      lens.update({
+        backdropScene: {
+          renderMarkup: () =>
+            '<text x="40" y="44" textLength="80" lengthAdjust="spacingAndGlyphs" style="white-space:pre;font:22px Arial" fill="red">Type AV</text>',
+          sync: () => {},
+        },
+      })
+      await lens.refresh()
+      move(9)
+      const label = el.querySelector('text')
+      check(label && canvas(), 'plain single-line text did not move with the plate')
+      for (const spacing of ['', '-1px']) {
+        label.style.letterSpacing = spacing
+        label.style.fontKerning = spacing ? 'normal' : 'auto'
+        const clip = { x: 119, y: 80, width: 100, height: 40 }
+        const drag = () => {
+          el.dispatchEvent(new PointerEvent('pointermove', { buttons: 1 }))
+          lens.syncBackdrop()
+        }
+        drag()
+        const hold = setInterval(drag, 16)
+        try {
+          const moving = await capturePixels(clip)
+          check(canvas(), 'projection settled before the screenshot')
+          clearInterval(hold)
+          await until(() => !canvas())
+          const still = await capturePixels(clip)
+          const ink = (data: Uint8ClampedArray, i: number) =>
+            (data[i] ?? 0) - (data[i + 1] ?? 0) > 100
+          let changed = 0
+          let letters = 0
+          for (let i = 0; i < still.data.length; i += 4) {
+            if (ink(still.data, i)) letters++
+            if (ink(still.data, i) !== ink(moving.data, i)) changed++
+          }
+          check(
+            letters > 100 && changed < letters * 0.1,
+            `text shifted on release with ${spacing || 'default spacing'}`,
+          )
+        } finally {
+          clearInterval(hold)
+        }
+      }
+      label.style.letterSpacing = ''
+      label.style.fontKerning = ''
+      label.style.setProperty('baseline-shift', '14px')
+      move(10)
+      check(!canvas(), 'a CSS baseline shift must retain the SVG glyph positions')
+      label.style.removeProperty('baseline-shift')
+      label.setAttribute('transform', 'rotate(12)')
+      move(11)
+      check(!canvas() && el.querySelector('text') === label, 'transformed text lost its SVG')
+      label.removeAttribute('transform')
+      label.textContent = 'Café'
+      move(12)
+      check(!canvas(), 'shaped text must keep the SVG renderer')
+      label.textContent = 'Type AV'
+      move(13)
+      check(canvas(), 'a temporary text change disabled motion for subsequent frames')
+      await withLegacyCanvas(async () => {
+        const overlay = document.createElement('canvas')
+        const blue = overlay.getContext('2d')
+        check(blue, 'missing overlay context')
+        blue.fillStyle = 'blue'
+        blue.fillRect(0, 0, overlay.width, overlay.height)
+        const image = new Image()
+        image.src = overlay.toDataURL()
+        await image.decode()
+        lens.update({ backdropOverlay: { href: image.src, bounds: plate } })
+        await lens.refresh()
+        const text = el.querySelector('text')
+        check(text, 'missing text on overlay')
+        text.style.letterSpacing = '-1px'
+        move(15)
+        const pixels = canvas()?.getContext('2d')?.getImageData(30, 20, 100, 40).data
+        check(pixels, 'legacy WebKit did not project text and overlay')
+        check((pixels[2] ?? 0) > 200, `sRGB canvas lost the overlay: ${pixels.slice(0, 4)}`)
+        check(pixels.some((v, i) => i % 4 === 0 && v > 200), 'sRGB canvas lost the text')
+      })
+      lens.update({ backdropScene: null, backdropOverlay: null, frost: 2 })
+      await lens.refresh()
+      move(14)
+      check(!canvas() && el.querySelector('feGaussianBlur'), 'motion removed the native frost')
+      lens.update({ frost: 0 })
+      await lens.refresh()
+      move(15)
+      check(canvas(), 'projection did not return after clearing frost')
+      ctx.clearRect(282, 0, 78, 200)
+      plate.src = pattern.toDataURL()
+      await plate.decode()
+      await lens.refresh()
+      move(60)
+      check(!canvas(), 'transparent pixels in the lens must use SVG')
+      move(-10)
+      check(canvas(), 'moving back over opaque pixels did not restore projection')
+    } else {
+      move(7)
+      check(!canvas(), 'unexpected projection outside WebKit')
+    }
+
+    ctx.clearRect(0, 0, 360, 200)
+    plate.src = pattern.toDataURL()
+    await plate.decode()
+    await lens.refresh()
+    move(5)
+    check(!canvas(), 'transparent photo lost its SVG coverage path')
+  } finally {
+    lens.dispose()
+    plate.remove()
+    el.remove()
+  }
+}
+
 async function checkAuditRegressions(image: HTMLImageElement) {
   const prevMargin = document.body.style.margin
   const prevBg = document.body.style.background
@@ -1329,6 +1528,7 @@ async function exercise() {
   check(auto.renderer === originalRenderer, 'late image removal failed')
   auto.dispose()
 
+  await checkMovingBackdrop()
   await checkGradients(image)
   await checkAuditRegressions(image)
   await checkSlicedCards(baker, image)

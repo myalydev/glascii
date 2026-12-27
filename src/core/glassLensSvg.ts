@@ -48,9 +48,9 @@ const TENT_TAPS: readonly { readonly offset: number; readonly r: number; readonl
 const TENT_DISPERSION_MIN_SEPARATION_PX = 1.5
 
 // Zero-neutral-bias slopes: [0..254] grey (127 -> 0.5) and [127..255] alpha (191 -> 0.5).
-const GREY_254_SLOPE = '1.003937'
-const ALPHA_HALF_PACK_SLOPE = '1.992188'
-const ALPHA_HALF_PACK_INTERCEPT = '-0.992188'
+export const GREY_254_SLOPE = 1.003937
+export const ALPHA_HALF_PACK_SLOPE = 1.992188
+export const ALPHA_HALF_PACK_INTERCEPT = -0.992188
 const OPAQUE_Y_TO_ALPHA_SLOPE = '0.503937'
 const OPAQUE_Y_TO_ALPHA_INTERCEPT = '0.498039'
 
@@ -98,7 +98,7 @@ export function glassLensSafariBevelBackdrop(lens: GlassParams, saturation = 1):
 }
 
 // Use the same rounded scales for initial markup and live dispersion edits.
-function bendScales(maxOffset: number, dispersion: number, tent = true): number[] {
+export function bendScales(maxOffset: number, dispersion: number, tent = true): number[] {
   const aberration = dispersion * GLASS_DISPERSION_TO_ABERRATION
   const scale = 2 * maxOffset
   if (!(aberration >= 0.001)) return [n(scale)]
