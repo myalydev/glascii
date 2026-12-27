@@ -2,7 +2,7 @@
 
 > Glascii is an open-source TypeScript library for refractive Apple-style Liquid Glass UI on the web — zero WebGL, zero runtime dependencies, Display-P3-immune SVG optical refraction with 5-tap spectral chromatic dispersion in Chromium, inline-SVG backdrop refraction in Safari and Firefox, and zero-child-DOM specular bevels for arbitrary DOM. Created by Aly Yu under the MIT license.
 
-- Install: `npm i glascii` (current release `0.1.7`)
+- Install: `npm i glascii` (current release `0.1.8`)
 - Developer skill for this project: `npx skills add myalydev/glascii -s glascii -p -y`
 - Match the [Glascii components](https://glascii.dev/components). Remove old fills and colored strokes from the glass, preserve focus rings and use minimal neutral tint. Tune frost and refraction before changing color.
 - React: `import { Glass } from 'glascii'` (`'use client'`, SSR and Next.js App Router safe, React 18+ peer)

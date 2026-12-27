@@ -242,10 +242,25 @@ async function checkMovingBackdrop() {
       }
       label.style.letterSpacing = ''
       label.style.fontKerning = ''
-      label.style.setProperty('baseline-shift', '14px')
+      // Scrolling can produce two identical positions at a direction change.
       move(10)
+      const scrolling = canvas()
+      lens.syncBackdrop()
+      check(scrolling && canvas() === scrolling, 'a repeated scroll position interrupted motion')
+      label.style.setProperty('baseline-shift', '14px')
+      lens.syncBackdrop()
       check(!canvas(), 'a CSS baseline shift must retain the SVG glyph positions')
       label.style.removeProperty('baseline-shift')
+      lens.syncBackdrop()
+      check(canvas() === scrolling, 'a stationary scene update did not restore motion')
+      const sync = setInterval(() => lens.syncBackdrop(), 16)
+      try {
+        await until(() => !canvas())
+        lens.syncBackdrop()
+        check(!canvas(), 'stationary sync restarted motion after settling')
+      } finally {
+        clearInterval(sync)
+      }
       label.setAttribute('transform', 'rotate(12)')
       move(11)
       check(!canvas() && el.querySelector('text') === label, 'transformed text lost its SVG')

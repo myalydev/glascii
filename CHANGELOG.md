@@ -2,6 +2,10 @@
 
 All notable changes to `glascii` are documented in this file.
 
+## [0.1.8] - 2026-12-26
+
+- Keep WebKit motion smooth when consecutive scroll frames report the same position. Changes to the text still appear on those frames, and the lens returns to SVG when movement stops.
+
 ## [0.1.7] - 2026-12-26
 
 - Accelerate dragging and scrolling in Safari and WebKit for eligible image-backed lenses. Canvas 2D reuses the optical maps at device resolution, including all five dispersion samples for Prism.

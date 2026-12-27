@@ -336,6 +336,7 @@ export function createBackdropMotion(input: MotionInput) {
   const doc = input.layer.ownerDocument
   let timer: number | undefined
   let prepared = false
+  let moving = false
   let unavailable = false
   let density = view.devicePixelRatio
 
@@ -343,17 +344,18 @@ export function createBackdropMotion(input: MotionInput) {
     view?.clearTimeout(timer)
     if (prepared) reserved.delete(doc)
     prepared = false
+    moving = false
     renderer?.hide()
     renderer?.release()
     renderer = null
   }
   function settle() {
+    moving = false
     if (prepared) renderer?.hide()
     else stop()
   }
   return {
     stop,
-    settle,
     prepare(bg: BackdropImageRect, front: BackdropImageRect | null) {
       if (unavailable || renderer || reserved.has(doc)) return
       reserved.add(doc)
@@ -384,14 +386,16 @@ export function createBackdropMotion(input: MotionInput) {
         }
       }, 120)
     },
-    draw(bg: BackdropImageRect, front: BackdropImageRect | null) {
-      view.clearTimeout(timer)
+    draw(bg: BackdropImageRect, front: BackdropImageRect | null, moved: boolean) {
       if (density !== view.devicePixelRatio) {
         stop()
         density = view.devicePixelRatio
         unavailable = false
       }
-      if (unavailable) return
+      // Repeated scroll coordinates can still carry new text. Refresh the
+      // active frame without extending the time until SVG returns.
+      if (unavailable || (!moved && !moving)) return
+      if (moved) view.clearTimeout(timer)
       // An uncovered margin can feed transparent pixels to the filter.
       const margin = Math.ceil(input.maps.maxOffset + 2)
       if (
@@ -409,7 +413,10 @@ export function createBackdropMotion(input: MotionInput) {
           // Transparency and the current text run can change on the next frame.
           // Keep the compiled maps but show SVG until the scene is drawable again.
           if (!renderer.draw(bg, front)) renderer.hide()
-          timer = view.setTimeout(settle, MOTION_SETTLE_MS)
+          if (moved) {
+            moving = true
+            timer = view.setTimeout(settle, MOTION_SETTLE_MS)
+          }
           return
         }
       } catch {

@@ -826,10 +826,11 @@ export class GlassLensBackdropHost {
         throw error
       }
     }
-    if (wroteBg || wroteOverlay || performance.now() - this.lastDrag < MOTION_SETTLE_MS) {
-      if (this.lastRect) this.getProjection()?.draw(this.lastRect, this.lastOverlayRect)
-    } else if (this.scene) {
-      this.projection?.settle()
+    if (!this.lastRect) return
+    const moved = wroteBg || wroteOverlay || performance.now() - this.lastDrag < MOTION_SETTLE_MS
+    if (moved || this.scene) {
+      const projection = moved ? this.getProjection() : this.projection
+      projection?.draw(this.lastRect, this.lastOverlayRect, moved)
     }
   }
 
