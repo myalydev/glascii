@@ -2,6 +2,12 @@
 
 All notable changes to `glascii` are documented in this file.
 
+## [0.1.7] - 2026-12-26
+
+- Accelerate dragging and scrolling in Safari and WebKit for eligible image-backed lenses. Canvas 2D reuses the optical maps at device resolution, including all five dispersion samples for Prism.
+- Keep image overlays and simple single-line SVG text aligned with the photo during motion. Call `syncBackdrop()` once per animation frame while the lens and backdrop move relative to each other.
+- Use inline SVG at rest and for unsupported scenes, shifted text and transparent areas. Acceleration resumes automatically when the image and scene are eligible again.
+
 ## [0.1.6] - 2026-12-22
 
 - Keep pill and circle lenses aligned during live resizes in native and inline SVG. Compatible shapes reuse a preview during the gesture and bake the exact size when layout settles.
